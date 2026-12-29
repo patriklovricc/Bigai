@@ -40,7 +40,8 @@ run twice, the others once. Speed varied a lot between runs, so treat these as r
 
 - 64-bit (x64) Linux or Windows
 - Python 3.9 or newer, with no extra packages
-- Optional: an NVIDIA GPU on Linux, with the CUDA 13 libraries installed. Windows runs on the CPU only.
+- Optional: an NVIDIA GPU on Linux, with the CUDA 13 libraries installed. On Windows, BigAI doesn't use
+  the GPU yet: it downloads the CPU version of the engine there.
 - On Windows: Microsoft's [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). BigAI tells you if it's missing.
 
 ## Getting started
@@ -56,13 +57,23 @@ run twice, the others once. Speed varied a lot between runs, so treat these as r
    `http://localhost:8800`.
 3. PCs find each other. Press **Connect** on one and **Allow** on the other. They reconnect by themselves
    after a restart.
-4. On **one** PC, pick a model, download it and press **Start**. The other PC joins by itself, so don't start
+4. On **one** PC, press **Get more models**, download one and press **Start**. The other PC joins by itself, so don't start
    anything there. It shows who is running the model.
 
 The **Monitor** tab shows how much of the model each PC holds, next to its memory and processor use.
 
-Any PC can start a model, and only that PC needs the model file. You can also put your own `.gguf`
-files in `models/`.
+Any PC can start a model, and only that PC needs the model file.
+
+## Models
+
+**Get more models** lists suggestions from 1.3 GB up and shows what fits in your free memory. You can also search
+Hugging Face there, or paste a link to a model. BigAI leaves out models its engine can't run, and checks every
+download's checksum. Models that need a Hugging Face account have to be downloaded by hand: put the `.gguf` file
+in `models/`.
+
+**Settings** on a model changes its context length, instructions, creativity (temperature), reply length and a
+few sampling options. Empty fields use the model's own values. A longer context takes more memory, and the
+page shows about how much.
 
 Use `python bigai.py --no-browser` to start it without opening a page. You still need the
 page on that PC to press Allow.
@@ -90,6 +101,8 @@ Only use BigAI on a network you trust.
 
 This is an early version. It has been used on two real Linux PCs. The Windows version has only been tested
 in a Windows 11 virtual machine with a very small model, both alone and sharing with a Linux PC.
+The model downloads and settings are newer than that test, and haven't been tried on Windows or across two PCs yet.
+Qwen4 is in the suggestions but hasn't been run yet.
 
 ## License
 

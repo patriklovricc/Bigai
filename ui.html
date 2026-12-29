@@ -36,6 +36,8 @@ input[type=checkbox],input[type=radio]{accent-color:var(--a);width:17px;height:1
 .need span{position:absolute;border-right:2px solid var(--ink);padding-right:5px;height:100%;text-align:right;white-space:nowrap;left:0;min-width:100px}
 .key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--dim);margin:8px 0}
 .key i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+#store,#tune{scrollbar-width:thin}#tune{width:min(460px,calc(100vw - 32px));max-width:none}#tune label{display:block;font-weight:600;margin-top:16px}#tune p.dim{margin:2px 0 6px}#tune select,#tune input,#tune textarea{width:100%;border:1px solid var(--line);background:var(--bg);color:inherit;font:inherit;border-radius:9px;padding:7px 10px}#tune summary{cursor:pointer;margin-top:18px}
+#store{width:min(680px,calc(100vw - 32px));max-width:none;height:min(760px,calc(100dvh - 48px));overflow:auto}#store .item{align-items:center}
 .thin{height:5px;border-radius:3px;background:var(--line);margin-top:9px;overflow:hidden}.thin i{display:block;height:100%;background:var(--a)}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 header{padding:14px 28px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:67px}
@@ -69,7 +71,7 @@ dialog::backdrop{background:#0008}dialog h2{font-size:19px}dialog .row{margin-to
     <details style="margin-top:10px"><summary>Can't find a PC?</summary><div style="white-space:normal;margin-top:6px">Open BigAI on it and keep it open. If it still doesn't show up here, type its address.</div>
     <form class="row" id="add"><input type="text" id="ip" placeholder="192.168.1.20" aria-label="PC address"><button>Connect</button></form></details>
   </section>
-  <section id="modelbox"><h2>Model</h2><div class="list" id="models" role="radiogroup" aria-label="Model"></div></section>
+  <section id="modelbox"><h2>Model</h2><div class="list" id="models" role="radiogroup" aria-label="Model"></div><button id="more" style="margin-top:9px;width:100%">Get more models</button></section>
   </div><section class="run"><h2 id="runtitle">Start</h2><div class="thin" id="prog" style="margin:0 0 9px" hidden><i id="progbar"></i></div><div class="need" id="need"></div><div class="bar" id="bar"></div><div class="key" id="key"></div><p class="dim" id="advice"></p>
     <div class="row"><button class="go" id="run" style="flex:1;white-space:normal"></button></div><p class="err" id="err" role="alert" style="margin-top:8px"></p></section>
 </aside>
@@ -83,13 +85,28 @@ dialog::backdrop{background:#0008}dialog h2{font-size:19px}dialog .row{margin-to
   <div id="monitor" hidden></div>
 </main>
 <dialog id="request" aria-labelledby="rq"><h2 id="rq"></h2><p id="rqtext"></p><div class="row"><button id="no">Decline</button><button class="go" id="yes">Allow</button></div></dialog>
+<dialog id="store" aria-labelledby="sth"><div class="head"><h2 id="sth">Get more models</h2><button class="link" id="stclose">Close</button></div>
+  <form class="row" id="find" style="margin:0"><input type="text" id="query" autofocus placeholder="Search Hugging Face or paste a link" aria-label="Search Hugging Face or paste a link"><button class="go" id="findgo">Search</button></form>
+  <p class="err" id="sterr" role="alert" style="margin-top:8px"></p><div class="head" style="margin:16px 0 8px"><p class="dim" id="stinfo" aria-live="polite"></p><button class="link" id="stback" hidden>Back</button></div><div class="list" id="stlist"></div></dialog>
+<dialog id="tune" aria-labelledby="tnh"><form id="tnform"><h2 id="tnh"></h2><p class="dim">Leave a field empty to use the model's own value.</p>
+  <label for="s-context">Context</label><p class="dim">How much of the conversation the model can remember, in tokens. 1,000 tokens is about 750 English words. More takes more memory.</p><select id="s-context"></select><p class="dim" id="tnmem" aria-live="polite" style="margin-top:6px"></p>
+  <label for="s-instructions">Instructions</label><p class="dim">Sent with every chat, for example "Answer briefly, in simple words".</p><textarea id="s-instructions" rows="3" maxlength="8000"></textarea>
+  <label for="s-temperature">Creativity (temperature)</label><p class="dim">0 is the most predictable, 1 is varied, 2 is often nonsense.</p><input id="s-temperature" type="number" min="0" max="2" step="any">
+  <label for="s-max_tokens">Longest reply, in tokens</label><p class="dim">Replies are cut off here. Thinking counts too.</p><input id="s-max_tokens" type="number" min="1" step="1">
+  <details style="white-space:normal"><summary>Advanced</summary>
+  <label for="s-top_p">Top-p, 0 to 1</label><input id="s-top_p" type="number" min="0" max="1" step="any">
+  <label for="s-top_k">Top-k, 0 to 1000</label><input id="s-top_k" type="number" min="0" max="1000" step="1">
+  <label for="s-repeat_penalty">Repeat penalty, 0.5 to 2</label><p class="dim">1 is off. A little above 1 helps if the model repeats itself.</p><input id="s-repeat_penalty" type="number" min="0.5" max="2" step="any"></details>
+  <p class="err" id="tnerr" role="alert" style="margin-top:12px"></p>
+  <div class="row"><button type="button" id="tnreset" class="link" style="margin-right:auto">Reset all</button><button type="button" id="tncancel">Cancel</button><button class="go">Save</button></div></form></dialog>
 <dialog id="rename" aria-labelledby="rn"><form method="dialog" id="rnform"><h2 id="rn">Name this PC</h2><input type="text" id="newname" maxlength="40" aria-label="PC name"><div class="row"><button type="button" id="rncancel">Cancel</button><button class="go">Save</button></div></form></dialog>
 <script>
 const $=id=>document.getElementById(id), gb=n=>(n/1e9).toFixed(1)+' GB', gbs=n=>(n/1e9).toFixed(1);
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids.filter(k=>k!=null));return e};
 let S=null,model=null,use={},chat=[],abort=null,sig='',busy=false,tab='chat',wasLent=null,asking=null;
-const short=f=>(f||'').replace('.gguf','').replace('-UD-',' ').replace(/-(IQ|Q)(\d)/,' $1$2');
+const short=f=>(f||'').replace('.gguf','').replace(/-\d{5}-of-\d{5}$/,'').replace('-UD-',' ').replace(/-(IQ|Q)(\d)/,' $1$2');
 const and=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1);
+const btn=(text,k,fn,cls='')=>{const b=el('button',{textContent:text,className:cls,onclick:fn});b.dataset.k=k;return b};
 const active=r=>!!r&&(r.status==='loading'||r.status==='ready');
 const peer=id=>S.peers.find(p=>p.id===id);
 // Two PCs with the same name get something added that tells them apart.
@@ -105,7 +122,7 @@ const held=a=>a?a.gpu+a.ram+a.mapped:0;
 // The engine can decide it doesn't need a PC it was offered.
 const helps=(run,id)=>run.with.includes(id)&&(!Object.keys(run.alloc||{}).length||held(run.alloc[id])>0);
 const lend=p=>Math.max(0,p.ram_free-1.5e9)+(p.gpu?Math.max(0,p.gpu.free-.8e9):0);
-const need=()=>S.models.find(m=>m.file===model).size*1.05+.6e9;
+const needs=ram=>ram*1.05+.6e9,need=()=>{const m=S.models.find(m=>m.file===model);return m?needs(m.ram)+m.extra:0};
 const usable=()=>S.peers.filter(p=>p.link==='linked'&&p.online&&p.up_to_date&&!p.busy);
 // Other PCs join when the model doesn't fit here, unless the user has decided otherwise.
 const chosen=()=>usable().filter(p=>use[p.id]??need()>lend(S.me));
@@ -117,11 +134,11 @@ async function poll(){let ok=true;try{S=await api('state')}catch{ok=false;$('sta
 
 function draw(force){
   const live=active(S.run),lent=S.lent_to&&peer(S.lent_to),solo=S.peers.find(p=>p.link==='linked'&&active(p.run)&&!lent);
-  if(!model||!S.models.some(m=>m.file===model))model=(S.models.find(m=>m.ready)||S.models[0]).file;
+  if(!model||!S.models.some(m=>m.file===model))model=(S.models.find(m=>m.ready)||S.models[0])?.file||null;
   if(live)model=S.run.model;
   const now=JSON.stringify([S.me.name,S.peers.map(p=>[p.id,p.ip,p.name,p.online,p.link,p.busy,p.up_to_date,p.run?.status,Math.round(p.ram_free/3e8)]),S.models,S.run,S.lent_to,model,use]);
   if(now!==sig||force){sig=now;const f=document.activeElement?.dataset?.k;drawPcs(live,lent);drawModels(live);if(f)document.querySelector(`[data-k="${CSS.escape(f)}"]`)?.focus()}
-  drawStart(live,lent);drawRequest();
+  drawStart(live,lent);drawStore();drawRequest();
   if((lent?.id||null)!==wasLent){wasLent=lent?.id||null;if(lent)show('monitor')}
   $('status').textContent=live?S.run.status==='loading'?'Loading '+short(S.run.model):short(S.run.model)+' is ready':S.run.status==='failed'?"The model didn't start or stopped":'';
   $('notice').hidden=!(lent||solo);
@@ -135,7 +152,7 @@ function draw(force){
   if(tab==='monitor')drawMonitor()}
 
 function drawPcs(live,lent){
-  const m=S.me,btn=(text,k,fn,cls='')=>{const b=el('button',{textContent:text,className:cls,onclick:fn});b.dataset.k=k;return b};
+  const m=S.me;
   const cards=S.peers.map(p=>{
     const on=p.link==='linked',n=label(p),picked=on&&(live?helps(S.run,p.id):chosen().includes(p));
     const state=!on?'Not connected':p.online?'Connected':'Offline',rows=[];
@@ -158,19 +175,70 @@ function drawPcs(live,lent){
     ...cards,...(cards.length?[]:[el('p',{className:'dim',textContent:'Looking for other PCs. Open BigAI on your other PC and it shows up here.'})]))}
 
 function drawModels(live){
+  $('more').disabled=false;
   $('models').replaceChildren(...S.models.map(m=>{
-    const open=model===m.file||m.downloading,dl=m.ready||!open?null:el('div',{className:'row'},el('button',{textContent:m.downloading?'Pause':m.done?'Resume download':'Download',
-      onclick:()=>act(m.downloading?'cancel':'download',{file:m.file})}),el('span',{className:'dim',textContent:m.done?`${gb(m.done)} of ${gb(m.size)}`:''}));
-    const bar=open&&!m.ready&&m.done?el('div',{className:'thin'},el('i',{style:`width:${Math.min(100,m.done/m.size*100)}%`})):null;
+    const open=model===m.file||m.downloading,links=[];
+    if(!m.ready)links.push(btn(m.downloading?'Pause':'Resume','p'+m.file,()=>act(m.downloading?'cancel':'resume',{file:m.file})));
+    if(m.ready)links.push(btn('Settings','t'+m.file,()=>tune(m)));
+    if(m.repo&&!m.downloading&&!(live&&S.run.model===m.file))links.push(btn('Delete','x'+m.file,()=>{if(confirm(`Delete ${short(m.file)} from this PC? You can download it again later.`))act('remove',{file:m.file})}));
+    const bar=!m.ready?el('div',{className:'thin'},el('i',{style:`width:${Math.min(100,m.done/m.size*100)}%`})):null;
     const id='m-'+m.file,r=el('input',{type:'radio',name:'model',id,checked:model===m.file,disabled:live,onchange:()=>{model=m.file;draw(true)}});r.dataset.k=id;
     return el('div',{className:'item'+(model===m.file?' on':'')},r,
-      el('div',{},el('label',{htmlFor:id},el('b',{textContent:short(m.file)})),el('p',{className:'dim',textContent:open?`${gb(m.size)}. ${m.note}`:gb(m.size)+(m.ready?'':', not downloaded')}),bar,dl,
-      m.error?el('p',{className:'err',textContent:m.error}):null))}))}
+      el('div',{},el('label',{htmlFor:id},el('b',{textContent:short(m.file)})),el('p',{className:'dim',textContent:progress(m)||gb(m.size)+(m.ram<m.size?`, ${gb(m.size-m.ram)} of it stays on disk`:'')}),bar,
+      open&&links.length?el('div',{className:'row'},...links):null,m.error?el('p',{className:'err',textContent:m.error}):null))}));
+  if(!S.models.length)$('models').replaceChildren(el('p',{className:'dim',textContent:'No models on this PC yet.'}))}
+const progress=m=>m.ready?'':m.checking?'Checking the download':`${m.downloading?'Downloading':'Paused'}, ${gb(m.done)} of ${gb(m.size)}`;
+
+// A model's settings
+let tuning=null;const FIELDS=['context','instructions','temperature','max_tokens','top_p','top_k','repeat_penalty'];
+function tune(m){tuning=m;$('tnh').textContent='Settings for '+short(m.file);$('tnerr').textContent='';
+  const now=m.settings.context||0,sizes=[4096,8192,16384,32768,65536,131072,262144].filter(n=>!m.most||n<=m.most);
+  if(now&&!sizes.includes(now))sizes.push(now);sizes.sort((a,b)=>a-b);
+  $('s-context').replaceChildren(el('option',{value:'',textContent:'Standard (8,192)'}),...sizes.filter(n=>n!==8192).map(n=>el('option',{value:n,textContent:n.toLocaleString('en')})));
+  for(const k of FIELDS)$('s-'+k).value=m.settings[k]??'';
+  tuneMemory();$('tune').showModal()}
+function tuneMemory(){const n=+$('s-context').value||8192,m=tuning,extra=Math.max(0,n-8192)*m.each,all=needs(m.ram)+extra,run=active(S.run)&&S.run.model===m.file;
+  $('tnmem').textContent=[extra?`Up to ${gb(extra)} more memory.`:n>8192&&!m.each?'This will take more memory.':'',!run&&all>lend(S.me)&&extra?all<=lend(S.me)+usable().reduce((a,p)=>a+lend(p),0)?'It then needs help from another PC.':'That is more than is free now, so it would be slow or fail to start.':'',run&&n!==S.run.context?'A new context is used the next time you start the model.':''].filter(Boolean).join(' ')}
+$('s-context').onchange=tuneMemory;$('tncancel').onclick=()=>$('tune').close();
+$('tnreset').onclick=()=>{for(const k of FIELDS)$('s-'+k).value='';tuneMemory()};
+$('tnform').onsubmit=async e=>{e.preventDefault();const settings={};for(const k of FIELDS)settings[k]=$('s-'+k).value;
+  try{S=await api('settings',{file:tuning.file,settings});$('tune').close();draw(true)}catch(x){$('tnerr').textContent=x.message}};
+
+// Getting more models: suggestions first, then search results, then the versions of one model.
+let shelf={kind:'start'},before=null,stsig='',seeking=false;
+function fit(ram){
+  if(active(S.run)||S.lent_to)return '';
+  const n=needs(ram),ps=usable(),all=lend(S.me)+ps.reduce((a,p)=>a+lend(p),0);
+  return n<=lend(S.me)?'Fits on this PC':n<=all?`Fits with help from ${and(ps.map(say))}`:'Too big for the free memory, so slow'}
+function drawStore(force){
+  if(!$('store').open)return;
+  const now=JSON.stringify([shelf,seeking,S.models,S.run.status,S.lent_to,Math.round(S.me.ram_free/5e8),usable().map(p=>[p.id,Math.round(p.ram_free/5e8)])]);
+  if(now===stsig&&!force)return;stsig=now;const f=document.activeElement?.dataset?.k;
+  $('findgo').disabled=seeking;$('findgo').textContent=seeking?'Searching':'Search';$('stback').hidden=shelf.kind==='start';
+  const row=v=>{const m=S.models.find(m=>m.file===v.file&&(!m.repo||m.repo===v.repo)),where=fit(v.ram),state=m&&(m.ready?'On this PC':progress(m));
+    return el('div',{className:'item'},el('div',{},el('b',{textContent:short(v.file)}),v.note?el('p',{textContent:v.note,style:'font-size:14px'}):null,
+      el('p',{className:'dim',textContent:[`${gb(v.size)} download`+(v.size-v.ram>1e9?`, ${gb(v.size-v.ram)} of it stays on disk`:''),where].filter(Boolean).join('. ')}),state?el('p',{className:'dim',textContent:state}):null,m?.error?el('p',{className:'err',textContent:m.error}):null),
+      m?.ready?null:key(el('button',{textContent:m?.downloading?'Pause':m?'Resume':'Download',onclick:()=>storeAct(m?.downloading?'cancel':m?'resume':'download',m?{file:m.file}:{repo:v.repo,path:v.path})}),'s'+v.repo+v.file))};
+  if(shelf.kind==='start'){$('stinfo').textContent='Suggestions, smallest first';$('stlist').replaceChildren(...S.catalog.map(row))}
+  else if(shelf.kind==='repos'){$('stinfo').textContent=(shelf.repos.length?`Results for "${shelf.text}", most downloaded first.`:`Nothing BigAI can run was found for "${shelf.text}".`)+(shelf.hidden?` ${shelf.hidden} left out because BigAI can't run or download them.`:'');
+    $('stlist').replaceChildren(...shelf.repos.map(m=>el('div',{className:'item'},el('div',{},el('b',{textContent:m.repo.split('/')[1]}),el('p',{className:'dim',textContent:`By ${m.repo.split('/')[0]}, ${m.downloads.toLocaleString()} downloads`})),
+      key(el('button',{textContent:'See sizes',disabled:seeking,onclick:()=>seek(m.repo)}),'r'+m.repo))))}
+  else{$('stinfo').textContent=`Versions of ${shelf.repo}, smallest first. Bigger ones give better answers but need more memory.`;$('stlist').replaceChildren(...shelf.versions.map(v=>row({...v,repo:shelf.repo})))}
+  if(f)document.querySelector(`#store [data-k="${CSS.escape(f)}"]`)?.focus()}
+const key=(e,k)=>{e.dataset.k=k;return e};
+async function storeAct(path,body){$('sterr').textContent='';try{S=await api(path,body);if(body.path)model=body.path.split('/').at(-1);draw(true)}catch(e){$('sterr').textContent=e.message}drawStore(true)}
+async function seek(text){if(seeking)return;seeking=true;$('sterr').textContent='';drawStore(true);
+  try{const d=await api('search',{text});before=d.versions&&shelf.kind==='repos'?shelf:null;shelf=d.versions?{kind:'versions',...d}:{kind:'repos',text,...d};$('store').scrollTop=0}catch(e){$('sterr').textContent=e.message}
+  seeking=false;drawStore(true)}
+$('more').onclick=()=>{$('store').showModal();$('sterr').textContent='';drawStore(true)};
+$('stclose').onclick=()=>$('store').close();
+$('stback').onclick=()=>{shelf=before||{kind:'start'};before=null;$('sterr').textContent='';drawStore(true)};
+$('find').onsubmit=e=>{e.preventDefault();seek($('query').value)};
 
 function drawStart(live,lent){
   const m=S.models.find(x=>x.file===model),helpers=chosen(),names=helpers.map(say),n=need();
   $('modelbox').hidden=!!lent;$('run').parentElement.hidden=!!lent;
-  for(const id of ['need','bar','key'])$(id).hidden=live||!!lent;
+  for(const id of ['need','bar','key'])$(id).hidden=live||!!lent||!m;
   if(lent){$('prog').hidden=true;$('runtitle').textContent=`Helping ${say(lent)}`;$('advice').textContent=`Nothing to do here. Just leave BigAI open. To use this PC for another model, press Stop model on ${say(lent)}.`;return}
   const loading=S.run.status==='loading',pct=S.run.progress;$('prog').hidden=!(live&&loading&&pct!=null);
   if(live){const ids=S.run.with.filter(i=>helps(S.run,i)),others=and(ids.map(nameOf)),many=ids.length>1;
@@ -179,6 +247,7 @@ function drawStart(live,lent){
     $('advice').textContent=(others?`This PC and ${others} are sharing the model.`:'The model runs on this PC only.')+(loading?' You can chat when it finishes.':'')+(others?` Leave BigAI open on ${many?'the other PCs':others}.`:'');
     $('run').textContent='Stop model';$('run').disabled=busy;return}
   $('runtitle').textContent='Start';
+  if(!m){$('advice').textContent='Get a model first.';$('run').textContent='Start on this PC';$('run').disabled=true;return}
   const ps=[];if(S.me.gpu)ps.push(['Graphics card',Math.max(0,S.me.gpu.free-.8e9),'var(--a)']);ps.push(['This PC',Math.max(0,S.me.ram_free-1.5e9),'var(--c)']);
   for(const p of helpers)ps.push([label(p),lend(p),'var(--b)']);
   const total=ps.reduce((a,p)=>a+p[1],0),scale=Math.max(total,n)*1.02;

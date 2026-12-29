@@ -9,8 +9,8 @@ model on one of them. It can use the memory of both.
 Needs only Python 3.9+. The llama.cpp engine is downloaded on first run.
 """
 import argparse, atexit, ctypes, hashlib, hmac, http.client, ipaddress, json, os, platform
-import re, secrets, shutil, signal, socket, socketserver, subprocess, sys, tarfile, threading, time
-import urllib.request, webbrowser, zipfile
+import re, secrets, shutil, signal, socket, socketserver, struct, subprocess, sys, tarfile, threading, time
+import urllib.error, urllib.parse, urllib.request, webbrowser, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,13 +28,25 @@ ENGINES = {  # (system, machine, cuda) -> (archive, sha256)
     ("Linux", "x64", False): (f"llama-{BUILD}-bin-ubuntu-x64.tar.gz", "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83"),
     ("Windows", "x64", False): (f"llama-{BUILD}-bin-win-cpu-x64.zip", "6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f"),
 }
-HF = "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/"
-CATALOG = [
-    ("Qwen3.6-35B-A3B-UD-IQ3_S.gguf", "Small quant. Best chance of fitting on one PC."),
-    ("Qwen3.6-35B-A3B-UD-IQ4_XS.gguf", "Better quality, more memory."),
-    ("Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", "Best quality here. Needs two PCs."),
+CATALOG = [  # suggestions: (Hugging Face repo, file, GB in memory, GB that can stay on disk, note)
+    ("unsloth/Qwen3.5-2B-GGUF", "Qwen3.5-2B-Q4_K_M.gguf", 1.3, 0, "Very small and quick. Good for trying BigAI out."),
+    ("unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", 2.7, 0, "Small and quick, for simple questions."),
+    ("unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_K_M.gguf", 5.0, 0, "Google's small model for everyday chat."),
+    ("unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", 5.7, 0, "A good all-rounder for a PC with little memory."),
+    ("unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q4_K_M.gguf", 7.1, 0, "Google's medium model. Good at writing."),
+    ("unsloth/gpt-oss-20b-GGUF", "gpt-oss-20b-Q4_K_M.gguf", 11.6, 0, "OpenAI's open model. Always thinks before it answers."),
+    ("unsloth/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf", 13.6, 0, "Google's larger model. Quick for its size."),
+    ("unsloth/Qwen3.6-35B-A3B-GGUF", "Qwen3.6-35B-A3B-UD-IQ3_S.gguf", 13.7, 0, "A large, quick model, compressed to fit on one PC."),
+    ("unsloth/Qwen4-35B-A3B-GGUF", "UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf", 14.0, 11.5,
+     "Newer than Qwen3.6, strongly compressed."),
+    ("unsloth/Qwen3.8-27B-GGUF", "Qwen3.8-27B-UD-IQ4_XS.gguf", 14.4, 0, "Strong answers, but slow without a big graphics card."),
+    ("unsloth/LFM2.5-24B-A2B-GGUF", "LFM2.5-24B-A2B-UD-Q4_K_XL.gguf", 14.9, 0, "Made to be quick on ordinary PCs."),
+    ("unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf", 17.7, 0, "For programming."),
+    ("unsloth/Qwen3.6-35B-A3B-GGUF", "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf", 17.7, 0, "Better quality than the 13.7 GB version."),
+    ("unsloth/Qwen4-35B-A3B-GGUF", "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", 20.5, 11.5,
+     "Better quality than the 14 GB version."),
+    ("unsloth/Qwen3.6-35B-A3B-GGUF", "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", 22.4, 0, "The best quality of Qwen3.6 here."),
 ]
-CATALOG_GB = {CATALOG[0][0]: 13.7, CATALOG[1][0]: 17.7, CATALOG[2][0]: 22.4}
 
 
 # ---------------------------------------------------------------- this machine
@@ -642,6 +654,367 @@ class Network:
         return sorted(out, key=lambda p: (p["link"] != "linked", p["name"], p["id"]))
 
 
+# ---------------------------------------------------------------- models
+HUB = "https://huggingface.co/"
+PART = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$")  # big models come in several files
+
+
+CONTEXT = 8192  # tokens, unless the user picks something else
+SETTINGS = {  # what can be changed per model: (type, lowest, highest)
+    "context": (int, 1024, 1 << 20), "max_tokens": (int, 1, 1 << 20), "temperature": (float, 0, 2),
+    "top_p": (float, 0, 1), "top_k": (int, 0, 1000), "repeat_penalty": (float, 0.5, 2),
+}
+
+
+def base(path):
+    return path.rsplit("/", 1)[-1]
+
+
+def model_facts(path):
+    """From a model file: the longest context it was made for, and about how much memory each token of it takes."""
+    sizes = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
+    try:
+        with open(path, "rb") as f:
+            def number(t):
+                return struct.unpack("<" + sizes[t], f.read(struct.calcsize("<" + sizes[t])))[0]
+
+            def text():
+                n = number(10)
+                if n > 1 << 24:
+                    raise ValueError
+                return f.read(n).decode("utf-8", "replace")
+
+            def value(t):
+                if t == 9:
+                    kind, n = number(4), number(10)
+                    if n > 1 << 16:
+                        raise ValueError
+                    return [value(kind) for _ in range(n)]
+                return text() if t == 8 else number(t)
+
+            if f.read(4) != b"GGUF":
+                return {}
+            number(4), number(10)
+            facts = {}
+            for _ in range(number(10)):
+                name = text()
+                if name.startswith("tokenizer."):
+                    break  # long, and what we need comes before it
+                facts[name.split(".", 1)[-1]] = value(number(4))
+        layers, heads = facts["block_count"], facts["attention.head_count"]
+        shared = facts.get("attention.head_count_kv", heads)
+        first = heads[0] if isinstance(heads, list) else heads
+        width = facts.get("attention.key_length") or facts["embedding_length"] // first
+        per_layer = shared if isinstance(shared, list) else [shared] * layers
+        if facts.get("full_attention_interval"):  # only some layers remember every token
+            per_layer = per_layer[::facts["full_attention_interval"]]
+        near = facts.get("attention.sliding_window_pattern")
+        if isinstance(near, list) and len(near) == len(per_layer):
+            per_layer = [n for n, windowed in zip(per_layer, near) if not windowed]
+        return {"most": int(facts["context_length"]), "each": int(sum(per_layer) * width * 2 * 2)}  # keys + values, 16 bit
+    except (OSError, ValueError, KeyError, IndexError, TypeError, ZeroDivisionError, struct.error):
+        return {}
+
+
+def hub(path):
+    """Ask Hugging Face's public API."""
+    try:
+        with urllib.request.urlopen(HUB + "api/" + path, timeout=20) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise ValueError("Hugging Face has no public model there. Check the name or link." if e.code in (400, 401, 403, 404)
+                         else f"Hugging Face answered with error {e.code}. Try again later.")
+    except (OSError, ValueError):
+        raise ValueError("Couldn't reach Hugging Face. Check your internet connection.")
+
+
+class Library:
+    """The models on this PC, and getting more from Hugging Face."""
+
+    def __init__(self, engine_folder):
+        MODELS.mkdir(exist_ok=True)
+        self.folder, self.lock = engine_folder, threading.RLock()
+        self.engine, self.tables, self.jobs = None, {}, {}
+        self.index_file = MODELS / "index.json"  # where each downloaded model came from
+        try:
+            self.index = json.loads(self.index_file.read_text())
+        except (OSError, ValueError):
+            self.index = {}
+        self.suggested = {base(c[1]): c for c in CATALOG}
+        self.facts = {}
+        self.settings_file = MODELS / "settings.json"
+        try:
+            self.settings = json.loads(self.settings_file.read_text())
+        except (OSError, ValueError):
+            self.settings = {}
+
+    def save(self):
+        for file, data in ((self.index_file, self.index), (self.settings_file, self.settings)):
+            tmp = file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=1))
+            os.replace(tmp, file)
+
+    def configure(self, name, wanted):
+        """Save a model's settings. An empty one means: whatever the model prefers."""
+        model = next((m for m in self.items() if m["file"] == name), None)
+        if not model or not isinstance(wanted, dict):
+            raise ValueError("Unknown model")
+        new = {}
+        for k, (kind, low, high) in SETTINGS.items():
+            v = wanted.get(k)
+            if v is None or v == "":
+                continue
+            try:
+                v = kind(v)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("Settings must be numbers.")
+            if k == "context" and model["most"]:
+                high = max(low, model["most"])
+            if not low <= v <= high:
+                raise ValueError(f"{k.replace('_', ' ').capitalize()} must be between {low} and {high}.")
+            new[k] = v
+        words = str(wanted.get("instructions") or "").strip()
+        if len(words) > 8000:
+            raise ValueError("The instructions are too long.")
+        if words:
+            new["instructions"] = words
+        with self.lock:
+            self.settings[name] = new
+            self.save()
+
+    def supports(self, kind):
+        """Whether our engine knows this type of model. The names are in the engine file itself."""
+        if self.engine is None:
+            found = [self.folder / n for n in ("libllama.so", "llama.dll") if (self.folder / n).exists()]
+            self.engine = found[0].read_bytes() if found else b""
+        return not self.engine or bool(kind) and "embed" not in kind and b"\0" + kind.encode() + b"\0" in self.engine
+
+    # --- what is here
+    def items(self):
+        out, seen = [], set()
+        with self.lock:
+            index, jobs = dict(self.index), dict(self.jobs)
+        for name, c in self.suggested.items():  # downloaded before there was an index
+            if name not in index and any((MODELS / n).exists() for n in (name, name + ".part")):
+                index[name] = {"repo": c[0], "files": [{"path": c[1], "size": int(c[2] * GB), "sha": ""}]}
+        for name, m in index.items():
+            done = ram = total = 0
+            ready = True
+            for f in m["files"]:
+                here, part = MODELS / base(f["path"]), MODELS / (base(f["path"]) + ".part")
+                seen.add(here.name)
+                size = f["size"]
+                if here.exists():
+                    size = here.stat().st_size
+                    done += size
+                else:
+                    ready = False
+                    done += part.stat().st_size if part.exists() else 0
+                total += size
+                ram += 0 if f.get("table") else size
+            job = jobs.get(name, {})
+            out.append({"file": name, "repo": m["repo"], "size": total, "ram": ram, "ready": ready and not job.get("active"),
+                        "done": done, "downloading": bool(job.get("active")), "checking": bool(job.get("checking")),
+                        "error": job.get("error", "")})
+        for f in MODELS.glob("*.gguf"):  # put here by hand
+            m = PART.search(f.name)
+            if f.name in seen or (m and int(m[1]) > 1):
+                continue
+            files = [f]
+            if m:
+                files = [MODELS / f"{f.name[:m.start()]}-{i:05}-of-{m[2]}.gguf" for i in range(1, int(m[2]) + 1)]
+            if all(x.exists() for x in files):
+                size = sum(x.stat().st_size for x in files)
+                out.append({"file": f.name, "repo": "", "size": size, "ram": size, "ready": True, "done": size,
+                            "downloading": False, "checking": False, "error": ""})
+        for m in out:
+            if m["ready"] and m["file"] not in self.facts:
+                self.facts[m["file"]] = model_facts(MODELS / m["file"])
+            facts, mine = self.facts.get(m["file"], {}), self.settings.get(m["file"], {})
+            m.update(settings=mine, most=facts.get("most", 0), each=facts.get("each", 0))
+            m["context"] = min(mine.get("context", CONTEXT), m["most"] or 1 << 20)
+            # The usual margin covers the standard context. A longer one comes on top.
+            m["extra"] = max(0, m["context"] - CONTEXT) * m["each"]
+        return sorted(out, key=lambda m: (not m["ready"], m["file"].lower()))
+
+    # --- finding more
+    def search(self, text):
+        text = str(text).strip()[:300]
+        link = re.search(r"(?:huggingface\.co|hf\.co)/([\w.-]+/[\w.-]+)(?:/(?:blob|resolve)/[^/]+/([^?#]+))?", text)
+        if link or re.fullmatch(r"[\w.-]+/[\w.-]+", text):
+            return self.files(link[1] if link else text, urllib.parse.unquote(link[2] or "") if link else "")
+        if not text:
+            raise ValueError("Type a model name or paste a link.")
+        query = urllib.parse.urlencode([("search", text), ("filter", "gguf"), ("sort", "downloads"), ("direction", "-1"),
+                                        ("limit", "30"), *(("expand[]", x) for x in ("gguf", "downloads", "gated"))])
+        found = hub("models?" + query)
+        good = [{"repo": m["id"], "downloads": m.get("downloads") or 0} for m in found
+                if not m.get("gated") and self.supports((m.get("gguf") or {}).get("architecture") or "")]
+        return {"repos": good, "hidden": len(found) - len(good)}
+
+    def files(self, repo, only=""):
+        """The versions of a model, smallest first."""
+        if not re.fullmatch(r"[\w-][\w.-]*/[\w-][\w.-]*", str(repo)):
+            raise ValueError("That doesn't look like a Hugging Face model.")
+        info = hub(f"models/{repo}?expand[]=gguf&expand[]=gated")
+        if info.get("gated"):
+            raise ValueError("This model needs a Hugging Face account, so BigAI can't download it. "
+                             "You can download it yourself and put the .gguf file in the models folder.")
+        kind = (info.get("gguf") or {}).get("architecture") or ""
+        if not kind:
+            raise ValueError("There are no GGUF files there. Look for a version of the model with GGUF in its name.")
+        if not self.supports(kind):
+            raise ValueError(f"BigAI's engine can't run this type of model ({kind}).")
+        groups = {}
+        for f in hub(f"models/{repo}/tree/main?recursive=true"):
+            path, name = f["path"], base(f["path"])
+            # Skip add-ons that aren't a model by themselves, and names that aren't safe on every system.
+            if (not re.fullmatch(r"\w[\w.+ -]*\.gguf", name) or re.match(r"(mmproj|mtp|dflash|dspark)\b", name, re.I)
+                    or "imatrix" in name.lower()):
+                continue
+            m = PART.search(path)
+            groups.setdefault(path[:m.start()] if m else path, []).append(
+                {"path": path, "size": f["size"], "sha": (f.get("lfs") or {}).get("oid", "")})
+        out = []
+        for files in groups.values():
+            files.sort(key=lambda f: f["path"])
+            m = PART.search(files[0]["path"])
+            if m and len(files) != int(m[2]):
+                continue
+            if m and kind == "qwen4exp" and self.is_table(repo, files[-1]):
+                files[-1]["table"] = True
+            out.append({"path": files[0]["path"], "file": base(files[0]["path"]), "files": files,
+                        "size": sum(f["size"] for f in files), "ram": sum(f["size"] for f in files if not f.get("table"))})
+        if only:
+            out = [v for v in out if only in [f["path"] for f in v["files"]]]
+        if not out:
+            raise ValueError("BigAI found no model file it can use there.")
+        return {"repo": repo, "versions": sorted(out, key=lambda v: v["size"])}
+
+    def is_table(self, repo, f):
+        """Qwen4 has a big lookup table in its own file, which the engine reads from disk when needed."""
+        if f["size"] < 4 * 2**30:
+            return False
+        if f["sha"] not in self.tables:
+            req = urllib.request.Request(self.url(repo, f["path"]), headers={"Range": "bytes=0-23"})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    self.tables[f["sha"]] = int.from_bytes(r.read(24)[8:16], "little") == 1  # number of tensors
+            except OSError:
+                return False
+        return self.tables[f["sha"]]
+
+    @staticmethod
+    def url(repo, path):
+        return f"{HUB}{repo}/resolve/main/{urllib.parse.quote(path)}"
+
+    # --- getting and removing
+    def download(self, repo, path):
+        name = base(str(path))
+        if self.jobs.get(name, {}).get("active"):
+            return
+        found = next((v for v in self.files(repo)["versions"] if v["path"] == path), None)
+        if not found:
+            raise ValueError("That file is no longer on Hugging Face.")
+        with self.lock:
+            if self.jobs.get(name, {}).get("active"):
+                return
+            old = self.index.get(name)
+            if (old and old["repo"] != repo) or (not old and name not in self.suggested and (MODELS / name).exists()):
+                raise ValueError("You already have a different model with this file name.")
+            left = 0
+            for i, f in enumerate(found["files"]):
+                here, part = MODELS / base(f["path"]), MODELS / (base(f["path"]) + ".part")
+                if old and i < len(old["files"]) and old["files"][i]["sha"] != f["sha"]:
+                    part.unlink(missing_ok=True)  # the start of an older version
+                if not here.exists() and not self.twin(f):
+                    left += f["size"] - (part.stat().st_size if part.exists() else 0)
+            if shutil.disk_usage(MODELS).free < left + 2 * GB:
+                raise ValueError(f"Not enough free disk space. This needs {left / GB + 2:.0f} GB.")
+            self.index[name] = {"repo": repo, "files": found["files"]}
+            self.save()
+            job = self.jobs[name] = {"active": True, "cancel": False}
+        threading.Thread(target=self.fetch, args=(repo, found["files"], job), daemon=True).start()
+
+    def twin(self, f):
+        """The same file under another name. Versions of Qwen4 share their table, for example."""
+        for m in self.index.values():
+            for g in m["files"]:
+                here = MODELS / base(g["path"])
+                if f["sha"] and g["sha"] == f["sha"] and here.name != base(f["path"]) and here.exists():
+                    return here
+        return None
+
+    def fetch(self, repo, files, job):
+        try:
+            for f in files:
+                here, part = MODELS / base(f["path"]), MODELS / (base(f["path"]) + ".part")
+                if here.exists():
+                    continue
+                with self.lock:
+                    twin = self.twin(f)
+                    if twin:
+                        try:
+                            os.link(twin, here)  # takes no extra space
+                            continue
+                        except OSError:
+                            pass  # not every disk can do this
+                have = part.stat().st_size if part.exists() else 0
+                if have > f["size"]:
+                    part.unlink()
+                    have = 0
+                if have < f["size"]:
+                    req = urllib.request.Request(self.url(repo, f["path"]), headers={"Range": f"bytes={have}-"})
+                    with urllib.request.urlopen(req, timeout=30) as r, open(part, "ab" if r.status == 206 else "wb") as out:
+                        while chunk := r.read(1 << 20):
+                            if job["cancel"]:
+                                return
+                            out.write(chunk)
+                if part.stat().st_size != f["size"]:
+                    raise OSError("connection dropped")
+                if f["sha"]:
+                    job["checking"], h = True, hashlib.sha256()
+                    with open(part, "rb") as p:
+                        while chunk := p.read(1 << 22):
+                            if job["cancel"]:
+                                return
+                            h.update(chunk)
+                    job["checking"] = False
+                    if h.hexdigest() != f["sha"]:
+                        part.unlink()
+                        raise OSError("the file was damaged on the way")
+                part.rename(here)
+        except Exception as e:
+            job["error"] = f"Download stopped ({e}). Press Resume to continue."
+        finally:
+            job["checking"] = job["active"] = False
+
+    def resume(self, name):
+        m = next((m for m in self.items() if m["file"] == name and m["repo"]), None)
+        if not m:
+            raise ValueError("Unknown model")
+        self.download(m["repo"], self.index[name]["files"][0]["path"] if name in self.index else self.suggested[name][1])
+
+    def cancel(self, name):
+        self.jobs.get(name, {}).update(cancel=True)
+
+    def remove(self, name):
+        with self.lock:
+            m = self.index.get(name)
+            if not m and name not in self.suggested:
+                raise ValueError("BigAI didn't download this model. Delete it from the models folder yourself.")
+            if self.jobs.get(name, {}).get("active"):
+                raise ValueError("Pause the download first.")
+            for path in [f["path"] for f in m["files"]] if m else [self.suggested[name][1]]:
+                for n in (base(path), base(path) + ".part"):
+                    (MODELS / n).unlink(missing_ok=True)
+            self.index.pop(name, None)
+            self.jobs.pop(name, None)
+            self.facts.pop(name, None)
+            self.settings.pop(name, None)
+            self.save()
+
+
 # ---------------------------------------------------------------- the app
 def private_ip(text):
     ip = ipaddress.IPv4Address(str(text).strip())
@@ -657,9 +1030,12 @@ class BigAI:
         self.gpu = gpu()
         self.folder = ensure_engine(bool(self.gpu))
         self.lock = threading.RLock()
-        self.downloads = {}
+        self.library = Library(self.folder)
+        self.catalog = [{"repo": c[0], "path": c[1], "file": base(c[1]), "ram": c[2] * GB, "size": (c[2] + c[3]) * GB,
+                         "note": c[4]} for c in CATALOG]
         self.proc, self.status, self.error, self.model = None, "idle", "", None
-        self.started, self.progress, self.direct = 0, None, False
+        self.started, self.progress, self.direct, self.size = 0, None, False, 1
+        self.context = CONTEXT
         self.used, self.alloc = [], {}  # the other PCs in use, and who holds how much
         self.key = secrets.token_hex(16)  # keeps web pages and other programs out of the engine
         self.monitor = Monitor(bool(self.gpu))
@@ -667,55 +1043,13 @@ class BigAI:
 
     def run_info(self):
         return {"status": self.status, "model": self.model, "with": [p["id"] for p in self.used], "alloc": self.alloc,
-                "progress": self.progress, "seconds": int(time.time() - self.started) if self.status == "loading" else 0}
+                "context": self.context, "progress": self.progress, "seconds": int(time.time() - self.started) if self.status == "loading" else 0}
 
-    # --- models
-    def models(self):
-        out, names = [], [c[0] for c in CATALOG]
-        for name, note in CATALOG:
-            f, part = MODELS / name, MODELS / (name + ".part")
-            size = f.stat().st_size if f.exists() else int(CATALOG_GB[name] * GB)
-            d = self.downloads.get(name, {})
-            out.append({"file": name, "note": note, "size": size, "ready": f.exists(),
-                        "done": part.stat().st_size if part.exists() else 0,
-                        "downloading": bool(d.get("active")), "error": d.get("error", "")})
-        for f in sorted(MODELS.glob("*.gguf")):
-            if f.name not in names:
-                out.append({"file": f.name, "note": "From your models folder.", "size": f.stat().st_size,
-                            "ready": True, "done": 0, "downloading": False, "error": ""})
-        return out
-
-    def download(self, name):
-        if name not in CATALOG_GB:
-            raise ValueError("Unknown model")
+    def remove(self, name):
         with self.lock:
-            if self.downloads.get(name, {}).get("active") or (MODELS / name).exists():
-                return
-            if shutil.disk_usage(MODELS).free < (CATALOG_GB[name] + 2) * GB:
-                raise ValueError("Not enough free disk space for this model.")
-            job = self.downloads[name] = {"active": True, "cancel": False}
-        threading.Thread(target=self.fetch, args=(name, job), daemon=True).start()
-
-    def fetch(self, name, job):
-        part = MODELS / (name + ".part")
-        try:
-            have = part.stat().st_size if part.exists() else 0
-            req = urllib.request.Request(HF + name, headers={"Range": f"bytes={have}-"})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                resumed = r.status == 206
-                total = int(r.headers["Content-Range"].split("/")[1]) if resumed else int(r.headers["Content-Length"])
-                with open(part, "ab" if resumed else "wb") as f:
-                    while chunk := r.read(1 << 20):
-                        if job["cancel"]:
-                            return
-                        f.write(chunk)
-            if part.stat().st_size != total:
-                raise OSError("connection dropped")
-            part.rename(MODELS / name)
-        except Exception as e:
-            job["error"] = f"Download stopped ({e}). Click again to resume."
-        finally:
-            job["active"] = False
+            if self.status in ("loading", "ready") and self.model == name:
+                raise ValueError("Stop the model first.")
+            self.library.remove(name)
 
     # --- running
     def start(self, name, peer_ids):
@@ -724,7 +1058,8 @@ class BigAI:
                 raise ValueError("A model is already running.")
             if self.net.in_use:
                 raise ValueError("Another PC is running a model with this PC's memory. Use that one, or stop it there.")
-            if name not in [m["file"] for m in self.models() if m["ready"]]:
+            model = next((m for m in self.library.items() if m["file"] == name and m["ready"]), None)
+            if not model:
                 raise ValueError("Download that model first.")
             peers = []
             for pid in peer_ids:
@@ -745,10 +1080,10 @@ class BigAI:
                 peers.append(p)
             for p in peers:
                 self.net.prepare(p)
-            args = ["-m", MODELS / name, "--host", "127.0.0.1", "--port", LLAMA_PORT, "-c", 8192, "-np", 1,
+            args = ["-m", MODELS / name, "--host", "127.0.0.1", "--port", LLAMA_PORT, "-c", model["context"], "-np", 1,
                     "--fit", "on", "--jinja", "--no-webui", "-lv", 4]
             here = self.monitor.now
-            need = (MODELS / name).stat().st_size * 1.05 + 0.6 * GB
+            need = model["ram"] * 1.05 + 0.6 * GB + model["extra"]
             graphics = sum(max(0, m["gpu"]["free"] - 0.8 * GB) for m in [here, *peers] if m["gpu"])
             room = [max(0, p["ram_free"] - 1.5 * GB) for p in peers]
             share = 1.0  # how much of their free RAM the helpers give
@@ -777,7 +1112,8 @@ class BigAI:
             with open(ROOT / "engine.log", "wb") as log:
                 self.proc = spawn(self.folder, "llama-server", args, log, LLAMA_API_KEY=self.key)
             self.status, self.error, self.model, self.used, self.alloc = "loading", "", name, peers, {}
-            self.started, self.progress = time.time(), None
+            self.started, self.progress, self.size = time.time(), None, model["ram"]
+            self.context = model["context"]
             threading.Thread(target=self.watch, args=(self.proc,), daemon=True).start()
 
     def read_alloc(self):
@@ -808,7 +1144,7 @@ class BigAI:
         return alloc
 
     def watch(self, proc):
-        lost, unreachable, size = None, False, (MODELS / self.model).stat().st_size
+        lost, unreachable, size = None, False, self.size
         while proc.poll() is None:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{LLAMA_PORT}/health", timeout=2) as r:
@@ -851,6 +1187,10 @@ class BigAI:
                 elif re.search(r"out of memory|(unable|failed) to allocate", "\n".join(bad), re.I):
                     self.error = ("Not enough free memory on the PCs you picked. Close some apps there, "
                                   "add a PC or pick a smaller model.")
+                elif re.search(r"unknown model architecture", "\n".join(bad)):
+                    self.error = "BigAI's engine can't run this type of model. Pick another one."
+                elif re.search(r"model loading error|failed to load model", "\n".join(bad)):
+                    self.error = "This model couldn't be loaded. Its file may be damaged. engine.log has the details."
                 else:
                     self.error = (bad or lines or ["The engine stopped."])[-1][-300:]
                 self.used = []
@@ -866,7 +1206,7 @@ class BigAI:
                      and self.net.id in (p["run"].get("with") or [])), None)
         return {"me": {"id": self.net.id, "name": self.net.name, **self.monitor.now}, "peers": peers,
                 "requests": [{"id": k, "name": r["name"], "ip": r["ip"]} for k, r in list(self.net.requests.items())],
-                "models": self.models(), "run": self.run_info(), "error": self.error, "lent_to": lent}
+                "models": self.library.items(), "catalog": self.catalog, "run": self.run_info(), "error": self.error, "lent_to": lent}
 
     def run(self, open_browser):
         app = self
@@ -894,14 +1234,19 @@ class BigAI:
                     d = self.body(4_000_000)
                     if self.path == "/api/chat":
                         return self.chat(d)
+                    if self.path == "/api/search":
+                        return self.reply(app.library.search(d.get("text", "")))
                     actions = {
                         "/api/add": lambda: app.net.add(d["ip"]),
                         "/api/connect": lambda: app.net.connect(d["id"]),
                         "/api/answer": lambda: app.net.answer(d["id"], d["allow"] is True),
                         "/api/disconnect": lambda: app.net.disconnect(d["id"]),
                         "/api/rename": lambda: app.net.rename(d["name"]),
-                        "/api/download": lambda: app.download(d["file"]),
-                        "/api/cancel": lambda: app.downloads.get(d["file"], {}).update(cancel=True),
+                        "/api/download": lambda: app.library.download(str(d.get("repo")), str(d.get("path"))),
+                        "/api/resume": lambda: app.library.resume(d.get("file")),
+                        "/api/cancel": lambda: app.library.cancel(d.get("file")),
+                        "/api/settings": lambda: app.library.configure(d.get("file"), d.get("settings")),
+                        "/api/remove": lambda: app.remove(d.get("file")),
                         "/api/start": lambda: app.start(d["file"], d.get("peers", [])),
                         "/api/stop": app.stop,
                     }
@@ -917,7 +1262,12 @@ class BigAI:
             def chat(self, d):
                 if app.status != "ready":
                     return self.reply({"error": "Start a model first."}, 409)
-                payload = json.dumps({"messages": d["messages"], "stream": True,
+                mine = dict(app.library.settings.get(app.model, {}))
+                mine.pop("context", None)  # that one is used when the model starts
+                words, messages = mine.pop("instructions", ""), d["messages"]
+                if words:
+                    messages = [{"role": "system", "content": words}, *messages]
+                payload = json.dumps({"messages": messages, "stream": True, **mine,
                                       "chat_template_kwargs": {"enable_thinking": bool(d.get("think"))}})
                 c = http.client.HTTPConnection("127.0.0.1", LLAMA_PORT, timeout=900)
                 try:
@@ -926,6 +1276,9 @@ class BigAI:
                     r = c.getresponse()
                     if r.status != 200:
                         err = json.loads(r.read() or b"{}").get("error", {})
+                        if err.get("type") == "exceed_context_size_error":
+                            err = {"message": "This chat is longer than the model can remember. Start a new chat, or "
+                                              "stop the model and raise Context in its settings."}
                         return self.reply({"error": err.get("message", "The model couldn't answer.")}, 502)
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
@@ -939,7 +1292,6 @@ class BigAI:
                 finally:
                     c.close()
 
-        MODELS.mkdir(exist_ok=True)
         atexit.register(self.stop)
         self.net.serve()
         server = Server(("127.0.0.1", UI_PORT), App)
