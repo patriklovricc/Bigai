@@ -102,7 +102,6 @@ Only use BigAI on a network you trust.
 This is an early version. It has been used on two real Linux PCs. The Windows version has only been tested
 in a Windows 11 virtual machine with a very small model, both alone and sharing with a Linux PC.
 The model downloads and settings are newer than that test, and haven't been tried on Windows or across two PCs yet.
-Qwen4 is in the suggestions but hasn't been run yet.
 
 ## License
 
