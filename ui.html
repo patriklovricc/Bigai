@@ -5,131 +5,218 @@
 :root{color-scheme:light dark;
 --bg:light-dark(#eef2f1,#111918);--card:light-dark(#fff,#192422);--line:light-dark(#d5dedb,#2b3936);
 --ink:light-dark(#152421,#e4eeeb);--dim:light-dark(#566863,#94a8a2);
---a:light-dark(#0b7261,#4cc4ab);--on:light-dark(#fff,#08211c);--b:light-dark(#d9822b,#eda55a);--c:light-dark(#7fb8ac,#2f7c6d);--bad:light-dark(#b3372b,#f08b7e)}
+--a:light-dark(#0b7261,#4cc4ab);--on:light-dark(#fff,#08211c);--b:light-dark(#d9822b,#eda55a);--c:light-dark(#7fb8ac,#2f7c6d);
+--other:light-dark(#a3b1ad,#5d706b);--bad:light-dark(#b3372b,#f08b7e);--note:light-dark(#fdf1e2,#33281a)}
 *{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;height:100dvh;display:grid;grid-template-columns:360px 1fr;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
-aside{overflow:hidden;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
-.top{flex:1;overflow:auto;padding:20px 18px;display:flex;flex-direction:column;gap:24px;scrollbar-width:thin}.run{padding:16px 18px 18px;border-top:1px solid var(--line)}
+body{margin:0;height:100dvh;display:grid;grid-template-columns:370px 1fr;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.top{flex:1;overflow:auto;padding:20px 18px;display:flex;flex-direction:column;gap:24px;scrollbar-width:thin}
+.run{padding:16px 18px 18px;border-top:1px solid var(--line)}
 h1{font-size:22px;margin:0;letter-spacing:-.02em}h2{font-size:15px;margin:0 0 10px}
 p{margin:0}.dim{color:var(--dim);font-size:13px}.err{color:var(--bad);font-size:13px;overflow-wrap:anywhere}.err:empty{display:none}
 button,input,textarea{font:inherit;color:inherit}
 button{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:7px 14px;cursor:pointer;white-space:nowrap}
 button:hover:not(:disabled){border-color:var(--a)}button:disabled{opacity:.5;cursor:default}
 .go{background:var(--a);border-color:var(--a);color:var(--on);font-weight:600}
+.link{border:0;background:none;padding:2px 0;font-size:13px;color:var(--dim);text-decoration:underline;text-underline-offset:2px}.link:hover{color:var(--ink)}
 :focus-visible{outline:2px solid var(--a);outline-offset:2px}
 input[type=text]{border:1px solid var(--line);background:var(--bg);border-radius:9px;padding:7px 10px;min-width:0;width:100%}
 input[type=checkbox],input[type=radio]{accent-color:var(--a);width:17px;height:17px;margin:3px 0 0;flex:none}
-.code{color:var(--ink);font-weight:600;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .list{display:grid;gap:8px}
 .item{display:flex;gap:11px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
-.item>div{flex:1;min-width:0}.item b{display:block;font-weight:600;overflow-wrap:anywhere}
+.item>div{flex:1;min-width:0}.item b{font-weight:600;overflow-wrap:anywhere}
 .item.on{border-color:var(--a)}
+.head{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.state{font-size:13px;white-space:nowrap;color:var(--dim)}.state::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;border:2px solid var(--other)}
+.state.yes{color:var(--a)}.state.yes::before{background:var(--a);border-color:var(--a)}
 .row{display:flex;gap:8px;margin-top:9px;align-items:center}
-.bar{height:16px;border-radius:6px;background:var(--line);display:flex;gap:2px;overflow:hidden;position:relative}
-.bar i{display:block}.need{position:relative;height:20px;font-size:12px}
+.use{display:flex;gap:8px;font-size:14px;cursor:pointer}.use input{margin:0}
+.bar{height:16px;border-radius:6px;background:var(--line);display:flex;gap:2px;overflow:hidden}.bar i{display:block;height:100%}
+.need{position:relative;height:20px;font-size:12px}
 .need span{position:absolute;border-right:2px solid var(--ink);padding-right:5px;height:100%;text-align:right;white-space:nowrap;left:0;min-width:100px}
 .key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--dim);margin:8px 0}
 .key i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
 .thin{height:5px;border-radius:3px;background:var(--line);margin-top:9px;overflow:hidden}.thin i{display:block;height:100%;background:var(--a)}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
-header{padding:16px 28px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:67px}
-#log{flex:1;overflow:auto;padding:28px}#log>div{max-width:720px;margin:0 auto 22px;overflow-wrap:anywhere}
+header{padding:14px 28px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:67px}
+.tabs{display:flex;gap:4px}.tabs button{border-color:transparent;background:none}.tabs [aria-selected=true]{background:var(--card);border-color:var(--line);font-weight:600}
+#notice{background:var(--note);border-bottom:1px solid var(--line);padding:12px 28px}
+#log,#monitor{flex:1;overflow:auto;padding:28px}#log>div{max-width:720px;margin:0 auto 22px;overflow-wrap:anywhere}
 .you{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;white-space:pre-wrap}
 .text{white-space:pre-wrap}.text pre{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:12px;overflow:auto;font-size:13px;white-space:pre}
 code{font-family:ui-monospace,monospace;font-size:.92em}
 details{color:var(--dim);font-size:13px;margin-bottom:8px;white-space:pre-wrap}
-.empty{text-align:center;padding-top:18vh;color:var(--dim)}.empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
-form.ask{padding:0 28px 22px;max-width:776px;width:100%;margin:0 auto}
+.empty{text-align:center;padding-top:16vh;color:var(--dim)}.empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
+#ask{padding:0 28px 22px;max-width:776px;width:100%;margin:0 auto}
 .box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
 .box:focus-within{border-color:var(--a)}
 textarea{width:100%;border:0;background:none;resize:none;outline:none;max-height:180px;display:block}
 .box .row{justify-content:space-between}label.t{display:flex;gap:7px;font-size:13px;color:var(--dim)}
-@media(max-width:800px){body{display:block;height:auto}aside{border-right:0;border-bottom:1px solid var(--line)}main{height:100dvh}}
+#monitor>*{max-width:860px;margin:0 auto 26px}#monitor h2{font-size:17px;margin-bottom:4px}
+#split{height:30px;border-radius:9px;margin-top:12px}
+.pcs{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.pc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.big{font-size:26px;font-weight:600;letter-spacing:-.02em;margin:8px 0 0;font-variant-numeric:tabular-nums}
+.meter{margin-top:14px;font-size:13px}.meter .head{margin-bottom:5px}.meter .bar{height:11px}.meter span:last-child{color:var(--dim);font-variant-numeric:tabular-nums}
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:24px;max-width:420px}
+dialog::backdrop{background:#0008}dialog h2{font-size:19px}dialog .row{margin-top:20px;justify-content:flex-end}
+@media(max-width:800px){body{display:block;height:auto}aside{border-right:0;border-bottom:1px solid var(--line)}main{height:100dvh}header{flex-wrap:wrap;padding:12px 18px}}
 </style></head><body>
 <aside><div class="top">
   <h1>BigAI</h1>
-  <section><h2>PCs</h2><div class="list" id="pcs"></div>
-    <details style="margin-top:10px"><summary>Add a PC</summary><div style="white-space:normal;margin-top:6px">Run BigAI on the other PC too. It shows up here by itself. If it doesn't, type its address.</div>
-    <form class="row" id="add"><input type="text" id="ip" placeholder="192.168.1.20" aria-label="PC address"><button>Add</button></form></details>
+  <section><h2>Your PCs</h2><div class="list" id="pcs"></div>
+    <details style="margin-top:10px"><summary>Can't find a PC?</summary><div style="white-space:normal;margin-top:6px">Open BigAI on it and keep it open. If it still doesn't show up here, type its address.</div>
+    <form class="row" id="add"><input type="text" id="ip" placeholder="192.168.1.20" aria-label="PC address"><button>Connect</button></form></details>
   </section>
-  <section><h2>Model</h2><div class="list" id="models" role="radiogroup" aria-label="Model"></div></section>
-  </div><section class="run"><h2>Memory</h2><div class="need" id="need"></div><div class="bar" id="bar"></div><div class="key" id="key"></div><p class="dim" id="advice"></p>
-    <div class="row"><button class="go" id="run" style="flex:1"></button></div><p class="err" id="err" role="alert"></p></section>
+  <section id="modelbox"><h2>Model</h2><div class="list" id="models" role="radiogroup" aria-label="Model"></div></section>
+  </div><section class="run"><h2 id="runtitle">Start</h2><div class="need" id="need"></div><div class="bar" id="bar"></div><div class="key" id="key"></div><p class="dim" id="advice"></p>
+    <div class="row"><button class="go" id="run" style="flex:1;white-space:normal"></button></div><p class="err" id="err" role="alert" style="margin-top:8px"></p></section>
 </aside>
 <main>
-  <header><div id="status" aria-live="polite"></div><button id="clear">New chat</button></header>
+  <header><div class="tabs" role="tablist"><button role="tab" id="t-chat" aria-controls="log">Chat</button><button role="tab" id="t-monitor" aria-controls="monitor">Monitor</button></div>
+    <div id="status" aria-live="polite" style="flex:1"></div><button id="clear">New chat</button></header>
+  <div id="notice" role="status" hidden></div>
   <div id="log"></div>
-  <form class="ask" id="ask"><div class="box"><textarea id="msg" rows="2" placeholder="Message" aria-label="Message"></textarea>
+  <form id="ask"><div class="box"><textarea id="msg" rows="2" placeholder="Message" aria-label="Message"></textarea>
     <div class="row"><label class="t"><input type="checkbox" id="think" style="margin:1px 0 0">Think first (slower)</label><button class="go" id="send">Send</button></div></div></form>
+  <div id="monitor" hidden></div>
 </main>
+<dialog id="request" aria-labelledby="rq"><h2 id="rq"></h2><p id="rqtext"></p><div class="row"><button id="no">Decline</button><button class="go" id="yes">Allow</button></div></dialog>
+<dialog id="rename" aria-labelledby="rn"><form method="dialog" id="rnform"><h2 id="rn">Name this PC</h2><input type="text" id="newname" maxlength="40" aria-label="PC name"><div class="row"><button type="button" id="rncancel">Cancel</button><button class="go">Save</button></div></form></dialog>
 <script>
-const $=id=>document.getElementById(id), gb=n=>(n/1e9).toFixed(1)+' GB';
+const $=id=>document.getElementById(id), gb=n=>(n/1e9).toFixed(1)+' GB', gbs=n=>(n/1e9).toFixed(1);
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids.filter(k=>k!=null));return e};
-let S=null,model=null,picked=new Set(),chat=[],abort=null,sig='',busy=false;
-const short=f=>f.replace('.gguf','').replace('-UD-',' ').replace(/-(IQ|Q)(\d)/,' $1$2');
+let S=null,model=null,use={},chat=[],abort=null,sig='',busy=false,tab='chat',wasLent=null,asking=null;
+const short=f=>(f||'').replace('.gguf','').replace('-UD-',' ').replace(/-(IQ|Q)(\d)/,' $1$2');
+const and=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1);
+const active=r=>!!r&&(r.status==='loading'||r.status==='ready');
+const peer=id=>S.peers.find(p=>p.id===id);
+// Two PCs with the same name get their address added.
+const label=p=>[S.me,...S.peers].filter(x=>x.name===p.name).length>1&&p.ip?`${p.name} (${p.ip})`:p.name;
+const nameOf=id=>id===S.me.id?'this PC':peer(id)?label(peer(id)):'another PC';
+const lend=p=>Math.max(0,p.ram_free-1.5e9)+(p.gpu?Math.max(0,p.gpu.free-.8e9):0);
+const need=()=>S.models.find(m=>m.file===model).size*1.05+.6e9;
+const usable=()=>S.peers.filter(p=>p.link==='linked'&&p.online&&p.up_to_date&&!p.busy);
+// Other PCs join when the model doesn't fit here, unless the user has decided otherwise.
+const chosen=()=>usable().filter(p=>use[p.id]??need()>lend(S.me));
 async function api(path,body){
   const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-  const d=await r.json();if(d.error&&!r.ok)throw Error(d.error);return d}
+  const d=await r.json();if(!r.ok)throw Error(d.error);return d}
 async function act(path,body){$('err').textContent='';try{S=await api(path,body);draw(true);return true}catch(e){$('err').textContent=e.message;return false}}
-async function poll(){try{S=await api('state');draw()}catch{$('status').textContent='BigAI has stopped. Start it again in the terminal.'}setTimeout(poll,1500)}
-const lend=p=>Math.max(0,p.ram_free-1.5e9)+(p.gpu?Math.max(0,p.gpu.free-.8e9):0);
-function pools(){
-  const m=S.me,out=[];
-  if(m.gpu)out.push(['Graphics card',Math.max(0,m.gpu.free-.8e9),'var(--a)']);
-  out.push(['This PC',Math.max(0,m.ram_free-1.5e9),'var(--c)']);
-  for(const p of S.peers)if(picked.has(p.id))out.push([p.name,lend(p),'var(--b)']);
-  return out}
+async function poll(){let ok=true;try{S=await api('state')}catch{ok=false;$('status').textContent='BigAI has stopped. Start it again in the terminal.'}if(ok)draw();setTimeout(poll,1500)}
+
 function draw(force){
-  const live=S.status==='loading'||S.status==='ready';
-  for(const id of picked){const p=S.peers.find(p=>p.id===id);if(!p||!p.online||!p.paired)picked.delete(id)}
+  const live=active(S.run),lent=S.lent_to&&peer(S.lent_to),solo=S.peers.find(p=>p.link==='linked'&&active(p.run)&&!lent);
   if(!model||!S.models.some(m=>m.file===model))model=(S.models.find(m=>m.ready)||S.models[0]).file;
-  if(S.model)model=S.model;
-  const now=JSON.stringify([S.peers.map(p=>[p.id,p.ip,p.online,p.paired,Math.round(p.ram_free/3e8)]),S.code,S.helping,S.models,S.status,model,[...picked]]);
-  // Leave the lists alone while someone is typing a code.
-  if((now!==sig&&!$('pcs').contains(document.activeElement))||force){sig=now;drawPcs(live);drawModels(live)}
-  drawMemory(live);
-  $('status').textContent={idle:'No model running',loading:`Loading ${short(S.model||'')}…`,failed:"The model didn't start",
-    ready:`${short(S.model||'')} on ${['this PC',...S.used].join(' + ')}`}[S.status];
-  if(S.status==='failed'&&!$('err').textContent)$('err').textContent=S.error;
-  $('send').disabled=S.status!=='ready'&&!abort;
-  if(!chat.length)$('log').replaceChildren(el('div',{className:'empty'},el('b',{textContent:S.status==='ready'?'Ask it something':S.status==='loading'?'Loading the model':'Start a model to chat'}),
-    S.status==='ready'?'Everything stays on your network.':S.status==='loading'?'The first load can take a few minutes, longer over the network.':'Pick your PCs and a model on the left.'))}
-function drawPcs(live){
-  const m=S.me;
-  $('pcs').replaceChildren(el('div',{className:'item on'},el('div',{},el('b',{textContent:m.name+' (this PC)'}),
-    el('p',{className:'dim',textContent:(m.gpu?m.gpu.name+', ':'')+m.cpu}),
-    S.helping.length?el('div',{className:'row'},el('span',{style:'flex:1',textContent:'Lending memory to '+S.helping.join(', ')}),el('button',{textContent:'Stop',ariaLabel:'Stop lending memory',onclick:()=>act('unshare',{})})):
-    el('p',{className:'dim',style:'margin-top:6px'},'To use this PC from another one, enter ',el('span',{className:'code',textContent:S.code.slice(0,3)+' '+S.code.slice(3)}),' there.'))),
-  ...S.peers.map(p=>{
-    const box=el('input',{type:'checkbox',checked:picked.has(p.id),disabled:live||!p.paired||!p.online||!p.same_build,ariaLabel:'Use '+p.name,
-      onchange:e=>{e.target.checked?picked.add(p.id):picked.delete(p.id);e.target.blur();draw(true)}});
-    const code=el('input',{type:'text',placeholder:'6-digit code',inputMode:'numeric',maxLength:7,ariaLabel:'Pairing code for '+p.name});
-    const form=p.online&&p.same_build&&!p.paired?el('form',{className:'row',onsubmit:async e=>{e.preventDefault();
-      if(await act('pair',{id:p.id,code:code.value.trim()})){picked.add(p.id);draw(true)}else code.select()}},code,el('button',{textContent:'Pair'})):null;
-    return el('div',{className:'item'+(picked.has(p.id)?' on':'')},p.paired?box:null,el('div',{},el('b',{textContent:p.name}),
-      el('p',{className:'dim',textContent:!p.online?'Offline':!p.same_build?'Runs a different BigAI version':`${p.gpu?p.gpu.name+', ':''}${p.cpu}, ${gb(lend(p))} to lend`}),form))}),
-  ...(S.peers.length?[]:[el('p',{className:'dim',textContent:'Looking for other PCs on your network…'})]))}
+  if(live)model=S.run.model;
+  const now=JSON.stringify([S.me.name,S.peers.map(p=>[p.id,p.ip,p.name,p.online,p.link,p.busy,p.up_to_date,p.run?.status,Math.round(p.ram_free/3e8)]),S.models,S.run,S.lent_to,model,use]);
+  if(now!==sig||force){sig=now;const f=document.activeElement?.dataset?.k;drawPcs(live,lent);drawModels(live);if(f)document.querySelector(`[data-k="${CSS.escape(f)}"]`)?.focus()}
+  drawStart(live,lent);drawRequest();
+  if((lent?.id||null)!==wasLent){wasLent=lent?.id||null;if(lent)show('monitor')}
+  $('status').textContent=live?`${S.run.status==='loading'?'Loading ':''}${short(S.run.model)} on ${and(['this PC',...S.run.with.map(nameOf)])}`:S.run.status==='failed'?"The model didn't start or stopped":'';
+  $('notice').hidden=!(lent||solo);
+  if(lent)$('notice').textContent=`${label(lent)} ${lent.run.status==='loading'?'is starting':'is running'} ${short(lent.run.model)} and this PC is helping. You don't need to start anything here. Chat on ${label(lent)}.`;
+  else if(solo)$('notice').textContent=`${label(solo)} is running ${short(solo.run.model)} without using this PC.`;
+  if(S.run.status==='failed'&&!$('err').textContent)$('err').textContent=S.error;
+  $('send').disabled=S.run.status!=='ready'&&!abort;$('ask').hidden=tab!=='chat'||!!lent;
+  if(!chat.length){const [t,d]=lent?[`Chat on ${label(lent)}`,'That PC started the model. This one is lending it memory.']:S.run.status==='ready'?['Ask it something','Everything stays on your network.']:
+    S.run.status==='loading'?['Loading the model','This can take a few minutes, longer when it has to reach another PC.']:['Start a model to chat','Pick a model on the left and start it on one PC.'];
+    $('log').replaceChildren(el('div',{className:'empty'},el('b',{textContent:t}),d))}
+  if(tab==='monitor')drawMonitor()}
+
+function drawPcs(live,lent){
+  const m=S.me,btn=(text,k,fn,cls='')=>{const b=el('button',{textContent:text,className:cls,onclick:fn});b.dataset.k=k;return b};
+  const cards=S.peers.map(p=>{
+    const on=p.link==='linked',n=label(p),picked=on&&(live?S.run.with.includes(p.id):chosen().includes(p));
+    const state=!on?'Not connected':p.online?'Connected':'Offline',rows=[];
+    if(!p.up_to_date)rows.push(el('p',{className:'dim',textContent:'Runs a different BigAI version. Update both PCs.'}));
+    else if(p.link==='none')rows.push(el('div',{className:'row'},btn('Connect','c'+p.id,()=>act('connect',{id:p.id}),'go')));
+    else if(p.link==='waiting')rows.push(el('p',{textContent:`Now press Allow on ${n}.`,style:'margin-top:6px'}),btn('Cancel','x'+p.id,()=>act('disconnect',{id:p.id}),'link'));
+    else if(p.link==='declined')rows.push(el('p',{className:'err',textContent:`${n} declined.`}));
+    else{
+      if(!p.online)rows.push(el('p',{className:'dim',textContent:'Open BigAI there and it reconnects by itself.'}));
+      else if(lent?.id===p.id)rows.push(el('p',{className:'dim',textContent:'Running the model with help from this PC.'}));
+      else if(live)rows.push(el('p',{className:'dim',textContent:picked?'Helping with the model.':'Not used for this model.'}));
+      else if(p.busy)rows.push(el('p',{className:'dim',textContent:'Busy with a model.'}));
+      else{const c=el('input',{type:'checkbox',checked:picked,onchange:e=>{use[p.id]=e.target.checked;draw(true)}});c.dataset.k='u'+p.id;
+        rows.push(el('label',{className:'use row'},c,`Use its memory (${gb(lend(p))} free)`))}
+      rows.push(btn('Disconnect','d'+p.id,()=>{if((lent?.id!==p.id&&!(live&&picked))||confirm(`This stops the model that is using both PCs. Disconnect ${n}?`))act('disconnect',{id:p.id})},'link'))}
+    return el('div',{className:'item'+(picked||lent?.id===p.id?' on':'')},el('div',{},el('div',{className:'head'},el('b',{textContent:n}),el('span',{className:'state'+(on&&p.online?' yes':''),textContent:state})),
+      el('p',{className:'dim',textContent:[p.gpu?.name,p.cpu].filter(Boolean).join(', ')}),...rows))});
+  $('pcs').replaceChildren(el('div',{className:'item on'},el('div',{},el('div',{className:'head'},el('b',{textContent:m.name}),el('span',{className:'dim',textContent:'This PC'})),
+    el('p',{className:'dim',textContent:[m.gpu?.name,m.cpu].filter(Boolean).join(', ')}),btn('Rename','rename',()=>{$('newname').value=m.name;$('rename').showModal();$('newname').select()},'link'))),
+    ...cards,...(cards.length?[]:[el('p',{className:'dim',textContent:'Looking for other PCs. Open BigAI on your other PC and it shows up here.'})]))}
+
 function drawModels(live){
   $('models').replaceChildren(...S.models.map(m=>{
     const open=model===m.file||m.downloading,dl=m.ready||!open?null:el('div',{className:'row'},el('button',{textContent:m.downloading?'Pause':m.done?'Resume download':'Download',
       onclick:()=>act(m.downloading?'cancel':'download',{file:m.file})}),el('span',{className:'dim',textContent:m.done?`${gb(m.done)} of ${gb(m.size)}`:''}));
     const bar=open&&!m.ready&&m.done?el('div',{className:'thin'},el('i',{style:`width:${Math.min(100,m.done/m.size*100)}%`})):null;
-    const id='m-'+m.file;
-    return el('div',{className:'item'+(model===m.file?' on':'')},el('input',{type:'radio',name:'model',id,checked:model===m.file,disabled:live,onchange:()=>{model=m.file;draw(true)}}),
+    const id='m-'+m.file,r=el('input',{type:'radio',name:'model',id,checked:model===m.file,disabled:live,onchange:()=>{model=m.file;draw(true)}});r.dataset.k=id;
+    return el('div',{className:'item'+(model===m.file?' on':'')},r,
       el('div',{},el('label',{htmlFor:id},el('b',{textContent:short(m.file)})),el('p',{className:'dim',textContent:open?`${gb(m.size)}. ${m.note}`:gb(m.size)+(m.ready?'':', not downloaded')}),bar,dl,
       m.error?el('p',{className:'err',textContent:m.error}):null))}))}
-function drawMemory(live){
-  const m=S.models.find(x=>x.file===model),ps=pools(),total=ps.reduce((a,p)=>a+p[1],0),need=m.size*1.05+.6e9,scale=Math.max(total,need)*1.02;
-  for(const id of ['need','bar','key'])$(id).hidden=live;
-  $('need').replaceChildren(el('span',{textContent:gb(need)+' needed',style:`width:${need/scale*100}%`}));
+
+function drawStart(live,lent){
+  const m=S.models.find(x=>x.file===model),helpers=chosen(),names=helpers.map(label),n=need();
+  $('modelbox').hidden=!!lent;$('run').parentElement.hidden=!!lent;
+  for(const id of ['need','bar','key'])$(id).hidden=live||!!lent;
+  if(lent){$('runtitle').textContent=`Lending memory to ${label(lent)}`;$('advice').textContent=`There's nothing to start here. To run a different model, stop this one on ${label(lent)}.`;return}
+  if(live){$('runtitle').textContent=S.run.status==='loading'?'Loading':'Running';
+    $('advice').textContent=S.run.with.length?`${and(S.run.with.map(nameOf))} joined by itself. Don't start a model there.`:'Running on this PC only.';
+    $('run').textContent='Stop model';$('run').disabled=busy;return}
+  $('runtitle').textContent='Start';
+  const ps=[];if(S.me.gpu)ps.push(['Graphics card',Math.max(0,S.me.gpu.free-.8e9),'var(--a)']);ps.push(['This PC',Math.max(0,S.me.ram_free-1.5e9),'var(--c)']);
+  for(const p of helpers)ps.push([label(p),lend(p),'var(--b)']);
+  const total=ps.reduce((a,p)=>a+p[1],0),scale=Math.max(total,n)*1.02;
+  $('need').replaceChildren(el('span',{textContent:gb(n)+' needed',style:`width:${n/scale*100}%`}));
   $('bar').replaceChildren(...ps.map(p=>el('i',{style:`width:${p[1]/scale*100}%;background:${p[2]}`})));
   $('key').replaceChildren(...ps.map(p=>el('span',{},el('i',{style:'background:'+p[2]}),`${p[0]} ${gb(p[1])}`)));
-  const local=ps.slice(0,S.me.gpu?2:1).reduce((a,p)=>a+p[1],0);
-  $('advice').textContent=live?`Running on ${['this PC',...S.used].join(' + ')}.`:need>total?`About ${gb(need-total)} short. Add a PC, close some apps or pick a smaller model. It can still run from disk, but slowly.`:
-    picked.size&&need<=local?'This fits on this PC alone, which will probably be faster than using both.':picked.size?'Fits across the selected PCs.':'Fits on this PC.';
-  $('run').textContent=live?'Stop model':'Start model';$('run').disabled=busy||(!live&&!m.ready)}
-$('run').onclick=async()=>{busy=true;$('run').disabled=true;const live=S.status==='loading'||S.status==='ready';
-  await act(live?'stop':'start',live?{}:{file:model,peers:[...picked]});busy=false;draw(true)};
+  const fits=n<=lend(S.me);
+  $('advice').textContent=(n>total?`About ${gb(n-total)} short. ${usable().length>helpers.length?'Tick another PC, close':'Connect a PC, close'} some apps or pick a smaller model. It can still run from disk, but slowly.`:
+    names.length?fits?'This fits on this PC alone, which is probably faster.':`Fits when ${and(names)} helps.`:'Fits on this PC.')+(names.length?` Start it here only. ${and(names)} joins by itself.`:'');
+  $('run').textContent=names.length?`Start on this PC with ${and(names)}`:'Start on this PC';$('run').disabled=busy||!m.ready}
+
+function drawRequest(){
+  const r=S.requests[0],d=$('request');document.title=r?`${r.name} wants to connect`:'BigAI';
+  if(!r){if(d.open)d.close();asking=null;return}
+  if(asking!==r.id){asking=r.id;$('rq').textContent=`Connect to ${r.name}?`;
+    $('rqtext').textContent=`${r.name} (${r.ip}) wants to connect. Connected PCs can use each other's memory to run models. Only allow a PC you know.`}
+  if(!d.open&&!$('rename').open)d.showModal()}
+$('yes').onclick=()=>act('answer',{id:asking,allow:true});$('no').onclick=()=>act('answer',{id:asking,allow:false});
+$('request').oncancel=e=>{e.preventDefault();$('no').click()};
+$('rncancel').onclick=()=>$('rename').close();$('rnform').onsubmit=()=>{act('rename',{name:$('newname').value})};
+
+function meter(name,parts,total,text){
+  return el('div',{className:'meter'},el('div',{className:'head'},el('span',{textContent:name}),el('span',{textContent:text})),
+    el('div',{className:'bar',role:'img',ariaLabel:`${name}: ${text}`},...parts.filter(([v])=>v>0).map(([v,c])=>el('i',{style:`width:${Math.min(100,v/total*100)}%;background:${c}`}))))}
+function drawMonitor(){
+  const lent=S.lent_to&&peer(S.lent_to),run=active(S.run)?S.run:lent?lent.run:null,owner=run?(run===S.run?S.me.id:lent.id):null;
+  const pcs=[S.me,...S.peers.filter(p=>p.link==='linked'&&p.online)],part=id=>run?.alloc?.[id],sum=a=>a?a.gpu+a.ram+a.mapped:0;
+  const colours=['var(--a)','var(--b)','var(--c)','var(--other)'],who=p=>p.id===S.me.id?`${p.name} (this PC)`:label(p);
+  const total=pcs.reduce((t,p)=>t+sum(part(p.id)),0),out=[];
+  out.push(total?el('section',{},el('h2',{textContent:short(run.model)}),el('p',{className:'dim',textContent:`${run.status==='loading'?'Loading. It will use':'Uses'} ${gb(total)} in total, including working memory.`}),
+    el('div',{className:'bar',id:'split'},...pcs.map((p,i)=>el('i',{style:`width:${sum(part(p.id))/total*100}%;background:${colours[i%4]}`}))),
+    el('div',{className:'key'},...pcs.filter(p=>sum(part(p.id))).map(p=>el('span',{},el('i',{style:'background:'+colours[pcs.indexOf(p)%4]}),`${who(p)} ${gb(sum(part(p.id)))}, ${Math.round(sum(part(p.id))/total*100)}%`)))):
+    el('section',{},el('h2',{textContent:run?'Loading '+short(run.model):'No shared model running'}),el('p',{className:'dim',textContent:run?'Working out how to split it.':'Start a model to see how much of it each PC holds.'})));
+  out.push(el('div',{className:'pcs'},...pcs.map(p=>{
+    const solo=!sum(part(p.id))&&active(p.run)?p.run.alloc?.[p.id]:null,q=solo||part(p.id)||{gpu:0,ram:0,mapped:0},held=q.ram+q.mapped;
+    // Memory-mapped parts of the model count as free to the system, so only "ram" is part of what's in use.
+    const other=Math.max(0,p.ram_total-p.ram_free-q.ram),gother=p.gpu?Math.max(0,p.gpu.total-p.gpu.free-q.gpu):0;
+    const role=p.id===owner?'Runs the model':solo?'Runs its own model':sum(q)?'Lending memory':'Not in use';
+    return el('section',{className:'pc'},el('div',{className:'head'},el('b',{textContent:who(p)}),el('span',{className:'dim',textContent:role})),
+      el('p',{className:'big',textContent:gb(sum(q))}),el('p',{className:'dim',textContent:solo?'used by its own model':'used by the shared model'}),
+      meter('Memory',[[held,'var(--a)'],[other,'var(--other)']],p.ram_total,`${gbs(held)} model, ${gbs(other)} other, of ${gb(p.ram_total)}`),
+      p.gpu?meter('Graphics memory',[[q.gpu,'var(--a)'],[gother,'var(--other)']],p.gpu.total,`${gbs(q.gpu)} model, ${gbs(gother)} other, of ${gb(p.gpu.total)}`):null,
+      meter('Processor',[[p.cpu_load,'var(--c)']],100,`${p.cpu_load}%`))})));
+  out.push(el('div',{className:'key'},el('span',{},el('i',{style:'background:var(--a)'}),'Model'),el('span',{},el('i',{style:'background:var(--other)'}),'Other apps'),el('span',{},el('i',{style:'background:var(--line)'}),'Free')));
+  $('monitor').replaceChildren(...out)}
+function show(t){tab=t;for(const x of ['chat','monitor'])$('t-'+x).setAttribute('aria-selected',x===t);
+  $('log').hidden=t!=='chat';$('monitor').hidden=t!=='monitor';$('clear').hidden=t!=='chat';$('ask').hidden=t!=='chat'||!!S?.lent_to;if(S&&t==='monitor')drawMonitor()}
+$('t-chat').onclick=()=>show('chat');$('t-monitor').onclick=()=>show('monitor');show('chat');
+
+$('run').onclick=async()=>{busy=true;$('run').disabled=true;const live=active(S.run);
+  await act(live?'stop':'start',live?{}:{file:model,peers:chosen().map(p=>p.id)});busy=false;draw(true)};
 $('add').onsubmit=async e=>{e.preventDefault();if(await act('add',{ip:$('ip').value}))$('ip').value=''};
 $('clear').onclick=()=>{abort?.abort();chat=[];$('log').replaceChildren();draw()};
 function rich(node,text){node.replaceChildren(...text.split('```').map((part,i)=>{
@@ -137,7 +224,7 @@ function rich(node,text){node.replaceChildren(...text.split('```').map((part,i)=
   const s=el('span');part.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).forEach((t,j)=>s.append(j%2?el(t[0]==='`'?'code':'b',{textContent:t.replace(/^(\*\*|`)|(\*\*|`)$/g,'')}):t));return s}))}
 $('msg').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!abort)$('ask').requestSubmit()}};
 $('ask').onsubmit=async e=>{e.preventDefault();if(abort){abort.abort();return}
-  const q=$('msg').value.trim();if(!q||S.status!=='ready')return;$('msg').value='';
+  const q=$('msg').value.trim();if(!q||S.run.status!=='ready')return;$('msg').value='';
   if(!chat.length)$('log').replaceChildren();
   const mine=chat;mine.push({role:'user',content:q});
   const why=el('details',{hidden:true},el('summary',{textContent:'Thinking'})),wt=el('span'),text=el('div',{className:'text',textContent:'…'}),foot=el('p',{className:'dim'});why.append(wt);

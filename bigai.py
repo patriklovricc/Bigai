@@ -3,14 +3,15 @@
 
   python bigai.py
 
-Run the same app on every PC. They find each other; type the code shown on one PC
-into another to let that PC borrow its memory.
+Run the same app on every PC. Press Connect on one and Allow on the other, then start a
+model on one of them. It can use the memory of both.
 
 Needs only Python 3.9+. The llama.cpp engine is downloaded on first run.
 """
 import argparse, atexit, ctypes, hashlib, hmac, http.client, ipaddress, json, os, platform
 import re, secrets, shutil, signal, socket, subprocess, sys, tarfile, threading, time
 import urllib.request, webbrowser, zipfile
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -20,6 +21,8 @@ BUILD = "b13368"  # both PCs must run the same engine build
 UI_PORT, LLAMA_PORT = 8800, 8801
 ANNOUNCE_PORT, CONTROL_PORT, GATE_PORT, RPC_PORT = 48800, 48801, 48802, 48803
 GB = 1e9
+PROTO = 2  # how PCs talk to each other; raise it when that changes
+CONFIG = ROOT / "config.json"  # this PC's name and its connections
 ENGINES = {  # (system, machine, cuda) -> (archive, sha256)
     ("Linux", "x64", True): (f"llama-{BUILD}-bin-ubuntu-cuda-13.5-x64.tar.gz", "5e02a5c20816617e12a1a80bccb28adb796effd60a277280bedece458d7f3ebd"),
     ("Linux", "x64", False): (f"llama-{BUILD}-bin-ubuntu-x64.tar.gz", "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83"),
@@ -147,68 +150,282 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
 
-# ---------------------------------------------------------------- lending this PC
-def new_code():
-    return f"{secrets.randbelow(10**6):06d}"
+# ---------------------------------------------------------------- load on this PC
+class Monitor:
+    """Samples CPU, memory and GPU in the background so pages and other PCs get quick answers."""
+
+    def __init__(self, has_gpu):
+        self.has_gpu, self.cpu_name, self.last = has_gpu, cpu_name(), None
+        self.sample()
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    @staticmethod
+    def cpu_times():
+        """(busy, total) since boot, in any unit."""
+        if sys.platform == "win32":
+            idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
+            ctypes.windll.kernel32.GetSystemTimes(*map(ctypes.byref, (idle, kernel, user)))
+            total = kernel.value + user.value  # kernel time includes idle time
+            return total - idle.value, total
+        with open("/proc/stat") as f:
+            t = [int(x) for x in f.readline().split()[1:9]]
+        return sum(t) - t[3] - t[4], sum(t)
+
+    def sample(self):
+        now, cpu = self.cpu_times(), 0
+        if self.last and now[1] > self.last[1]:
+            cpu = 100 * (now[0] - self.last[0]) / (now[1] - self.last[1])
+        self.last = now
+        total, free = memory()
+        g = gpu() if self.has_gpu else None
+        self.now = {"cpu": self.cpu_name, "cpu_load": round(min(100, max(0, cpu))), "ram_total": total,
+                    "ram_free": free, "gpu": g and {"name": g[0], "total": g[1], "free": g[2]}}
+
+    def loop(self):
+        while True:
+            time.sleep(1.5)
+            try:
+                self.sample()
+            except (OSError, ValueError):
+                pass
 
 
-class Lender:
-    """Lets paired PCs use this one. The engine only starts once somebody has paired."""
+# ---------------------------------------------------------------- other PCs
+class Network:
+    """Finds other PCs, connects to them, and lets connected ones use this PC's memory.
 
-    def __init__(self, folder, has_gpu, describe):
-        self.folder, self.has_gpu, self.describe = folder, has_gpu, describe
-        self.id, self.code = secrets.token_hex(8), new_code()
-        self.allowed, self.fails, self.locked_until = {}, 0, 0
-        self.lock, self.proc = threading.RLock(), None
+    Connecting: one PC sends a random key, a person presses Allow on the other. From then on each
+    side proves it knows the key by signing its own address, so the key isn't sent again.
+    """
 
-    def info(self, ip):
-        return {**self.describe(), "app": "bigai", "id": self.id, "build": BUILD, "paired": ip in self.allowed}
+    def __init__(self, folder, has_gpu, monitor, run_info):
+        self.folder, self.has_gpu, self.monitor, self.run_info = folder, has_gpu, monitor, run_info
+        self.lock, self.proc, self.idle_since = threading.RLock(), None, 0
+        self.peers, self.heard = {}, {}  # id -> what it told us; id -> (address, when)
+        self.waiting, self.requests, self.declined = {}, {}, {}
+        self.allowed = {}  # address -> (id, when it last proved the key)
+        self.in_use = {}   # open engine connection -> address
+        try:
+            cfg = json.loads(CONFIG.read_text())
+        except (OSError, ValueError):
+            cfg = {}
+        self.id = cfg.get("id") or secrets.token_hex(8)
+        self.name = cfg.get("name") or socket.gethostname()
+        self.links = cfg.get("links") or {}  # id -> name, key, ip
+        self.save()
 
-    def pair(self, ip, code, name):
+    def save(self):
         with self.lock:
-            if time.time() < self.locked_until:
-                return "Too many wrong codes. Wait a minute, then use the new code."
-            if hmac.compare_digest(str(code).encode(), self.code.encode()):
-                self.allowed[ip] = str(name)[:60] or ip
-                self.fails = 0
-                self.start_rpc()
-                return None
-            self.fails += 1
-            if self.fails >= 5:
-                self.fails, self.locked_until, self.code = 0, time.time() + 60, new_code()
-            return "That code doesn't match the one on the other PC."
+            tmp = CONFIG.with_suffix(".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"id": self.id, "name": self.name, "links": self.links}, f, indent=1)
+            os.replace(tmp, CONFIG)
 
-    def start_rpc(self):
+    def rename(self, name):
+        name = " ".join(str(name).split())[:40]
+        if not name:
+            raise ValueError("Type a name first.")
+        self.name = name
+        self.save()
+
+    @staticmethod
+    def sign(key, ip, target):
+        return hmac.new(key.encode(), f"{ip}|{target}".encode(), hashlib.sha256).hexdigest()
+
+    # --- answering other PCs
+    def relation(self, ip, headers):
+        """How the calling PC stands with us: (id, linked / pending / declined / none)."""
+        pid, proof = headers.get("X-BigAI-Id", ""), headers.get("X-BigAI-Proof", "").encode("latin-1", "ignore")
+        with self.lock:
+            def proves(entry):
+                return entry and hmac.compare_digest(self.sign(entry["key"], ip, self.id).encode(), proof)
+            if not proves(self.links.get(pid)) and proves(self.waiting.get(pid)):
+                self.connected(pid, ip)  # only the PC we asked knows this key, so it said yes
+            if proves(self.links.get(pid)):
+                self.allowed[ip] = (pid, time.time())
+                return pid, "linked"
+            if proves(self.requests.get(pid)):
+                return pid, "pending"
+            return pid, "declined" if time.time() - self.declined.get(pid, 0) < 60 else "none"
+
+    def info(self, ip, headers):
+        pid, link = self.relation(ip, headers)
+        m, run = self.monitor.now, self.run_info()
+        out = {"app": "bigai", "proto": PROTO, "id": self.id, "name": self.name, "build": BUILD, "link": link,
+               "cpu": m["cpu"], "ram_total": m["ram_total"], "gpu": m["gpu"],
+               "busy": run["status"] in ("loading", "ready") or bool(self.in_use)}
+        if link == "linked":
+            out.update(ram_free=m["ram_free"], cpu_load=m["cpu_load"], run=run)
+        return out
+
+    def asked(self, ip, d):
+        """Another PC wants to connect. Shown to the person here, who decides."""
+        pid, key = str(d.get("id", "")), str(d.get("key", ""))
+        if not re.fullmatch(r"[0-9a-f]{16}", pid) or not re.fullmatch(r"[0-9a-f]{64}", key) or pid == self.id:
+            raise ValueError("Bad request")
+        with self.lock:
+            if time.time() - self.declined.get(pid, 0) < 60:
+                return
+            others = {k: r for k, r in self.requests.items() if r["ip"] != ip and k != pid}
+            if len(others) >= 5:
+                raise ValueError("Too many requests")
+            self.requests = {**others, pid: {"name": str(d.get("name", ""))[:40] or ip, "ip": ip, "key": key,
+                                             "when": time.time()}}
+
+    def answer(self, pid, allow):
+        with self.lock:
+            r = self.requests.pop(pid, None)
+            if not r:
+                raise ValueError("That request has expired.")
+            if allow:
+                self.waiting.pop(pid, None)
+                self.links[pid] = {"name": r["name"], "key": r["key"], "ip": r["ip"]}
+                self.heard[pid] = (r["ip"], time.time())
+                self.save()
+            else:
+                self.declined[pid] = time.time()
+
+    # --- asking other PCs
+    def call(self, ip, pid, method="GET", path="/info", body=None):
+        entry = self.links.get(pid) or self.waiting.get(pid)
+        c = http.client.HTTPConnection(ip, CONTROL_PORT, timeout=3)
+        try:
+            c.connect()
+            headers = {"X-BigAI-Id": self.id}
+            if entry:
+                headers["X-BigAI-Proof"] = self.sign(entry["key"], c.sock.getsockname()[0], pid)
+            c.request(method, path, body and json.dumps(body), headers)
+            r = c.getresponse()
+            d = json.loads(r.read(100_000))
+            if not isinstance(d, dict):
+                raise ValueError("Unexpected answer")
+            return r.status, d
+        finally:
+            c.close()
+
+    def refresh(self, ip, pid=None):
+        d = self.call(ip, pid)[1]
+        if d.get("app") != "bigai":
+            raise ValueError("BigAI isn't running there.")
+        if d["id"] == self.id:
+            raise ValueError("That's this PC.")
+        if d["id"] != pid:  # first contact, or another PC has this address now
+            pid = str(d["id"])
+            d = self.call(ip, pid)[1]
+        g, run, link = d.get("gpu"), d.get("run"), d.get("link")
+        with self.lock:
+            if pid in self.waiting:
+                w = self.waiting[pid]
+                if link == "linked":
+                    self.connected(pid, ip)
+                elif link == "declined":
+                    w["declined"] = w.get("declined") or time.time()
+                elif link == "none" and time.time() - w["when"] > 6:
+                    del self.waiting[pid]
+            elif pid in self.links and link == "none":
+                self.forget(pid)  # it disconnected us
+            if pid in self.links and (self.links[pid]["ip"], self.links[pid]["name"]) != (ip, str(d["name"])[:40]):
+                self.links[pid].update(ip=ip, name=str(d["name"])[:40])
+                self.save()
+            self.peers[pid] = {
+                "id": pid, "ip": ip, "seen": time.time(), "name": str(d["name"])[:40], "cpu": str(d["cpu"])[:60],
+                "ram_total": int(d["ram_total"]), "ram_free": int(d.get("ram_free") or 0),
+                "cpu_load": int(d.get("cpu_load") or 0), "busy": bool(d.get("busy")),
+                "gpu": g and {"name": str(g["name"])[:60], "total": int(g["total"]), "free": int(g["free"])},
+                "run": run if isinstance(run, dict) and link == "linked" else None,
+                "up_to_date": d.get("proto") == PROTO and d["build"] == BUILD}
+        return pid
+
+    def connected(self, pid, ip):
+        w = self.waiting.pop(pid)
+        self.requests.pop(pid, None)
+        self.links[pid] = {"name": w["name"], "key": w["key"], "ip": ip}
+        self.allowed[ip] = (pid, time.time())
+        self.save()
+
+    def connect(self, pid):
+        p = self.peers[pid]
+        with self.lock:
+            if pid in self.links:
+                return
+            if pid in self.requests:  # it already asked us, so this is a yes
+                return self.answer(pid, True)
+            w = {"name": p["name"], "key": secrets.token_hex(32), "ip": p["ip"], "when": time.time()}
+        try:
+            status, _ = self.call(p["ip"], pid, "POST", "/request", {"id": self.id, "name": self.name, "key": w["key"]})
+        except (OSError, ValueError, http.client.HTTPException):
+            raise ValueError(f"{p['name']} stopped answering.")
+        if status != 200:
+            raise ValueError(f"{p['name']} couldn't take the request. Update BigAI there and try again.")
+        self.waiting[pid] = w
+
+    def add(self, ip):
+        try:
+            ip = private_ip(ip)
+            pid = self.refresh(ip)
+        except ipaddress.AddressValueError:
+            raise ValueError("Type an address like 192.168.1.20.")
+        except (OSError, http.client.HTTPException, KeyError, TypeError):
+            raise ValueError(f"No answer from {ip}. Is BigAI open there?")
+        self.heard[pid] = (ip, time.time() + 600)  # keep trying it for a while, even without broadcasts
+        self.connect(pid)
+
+    def forget(self, pid):
+        with self.lock:
+            self.links.pop(pid, None)
+            self.waiting.pop(pid, None)
+            ips = [ip for ip, (who, _) in self.allowed.items() if who == pid]
+            for ip in ips:
+                del self.allowed[ip]
+            using = any(ip in ips for ip in self.in_use.values())
+            self.save()
+        if using:
+            self.stop_engine()
+
+    def disconnect(self, pid):
+        entry = self.links.get(pid)
+        if entry:
+            try:
+                self.call(entry["ip"], pid, "POST", "/unlink", {})
+            except (OSError, ValueError, http.client.HTTPException):
+                pass  # it finds out the next time it asks
+        self.forget(pid)
+
+    # --- lending memory
+    def start_engine(self):
         # The engine's RPC server has no login, so it only listens on this PC.
         with self.lock:
-            if self.allowed and (not self.proc or self.proc.poll() is not None):
+            if not self.proc or self.proc.poll() is not None:
                 threads = max(1, (os.cpu_count() or 2) // 2)
                 devices = "CUDA0,CPU" if self.has_gpu else "CPU"
-                with open(ROOT / "lending.log", "ab") as log:
+                with open(ROOT / "lending.log", "wb") as log:
                     self.proc = spawn(self.folder, "ggml-rpc-server", ["-H", "127.0.0.1", "-p", RPC_PORT,
                                       "-t", threads, "-d", devices, "-c"], log)
 
-    def stop(self):
+    def stop_engine(self):
         with self.lock:
-            self.allowed, self.code = {}, new_code()
             proc, self.proc = self.proc, None
         end(proc)
 
     def gate(self, srv):
-        """Pass traffic to the RPC server, but only from paired PCs."""
+        """Pass traffic to the RPC server, but only from connected PCs."""
         while True:
             try:
                 client, (ip, _) = srv.accept()
             except OSError:
                 time.sleep(0.2)
                 continue
-            if ip in self.allowed:
-                threading.Thread(target=self.connect, args=(client,), daemon=True).start()
+            # Two models at once would fight over the same memory.
+            ok = time.time() - self.allowed.get(ip, ("", 0))[1] < 30
+            if ok and self.run_info()["status"] not in ("loading", "ready"):
+                self.in_use[client] = ip
+                threading.Thread(target=self.bridge, args=(client,), daemon=True).start()
             else:
                 client.close()
 
-    def connect(self, client):
-        self.start_rpc()
+    def bridge(self, client):
+        self.start_engine()
         for _ in range(40):  # the engine needs a moment after it starts
             try:
                 upstream = socket.create_connection(("127.0.0.1", RPC_PORT), 5)
@@ -216,14 +433,14 @@ class Lender:
             except OSError:
                 time.sleep(0.25)
         else:
+            self.in_use.pop(client, None)
             return client.close()
         upstream.settimeout(None)
         for a, b in ((client, upstream), (upstream, client)):
             a.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             threading.Thread(target=self.pipe, args=(a, b), daemon=True).start()
 
-    @staticmethod
-    def pipe(a, b):
+    def pipe(self, a, b):
         buf = memoryview(bytearray(1 << 20))
         try:
             while n := a.recv_into(buf):
@@ -235,7 +452,9 @@ class Lender:
                 s.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+            self.in_use.pop(s, None)
 
+    # --- background jobs
     def announce(self):
         msg = json.dumps({"app": "bigai", "id": self.id}).encode()
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -247,27 +466,96 @@ class Lender:
                 pass
             time.sleep(2)
 
+    def listen(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("", ANNOUNCE_PORT))
+        while True:
+            try:
+                data, (ip, _) = s.recvfrom(1024)
+                msg = json.loads(data)
+                pid = str(msg["id"])[:32]
+                if msg.get("app") == "bigai" and pid != self.id and (pid in self.heard or len(self.heard) < 50):
+                    old = self.heard.get(pid)
+                    # A PC can be heard on two addresses; stay with one while it keeps working.
+                    if not old or old[0] == ip or time.time() - self.peers.get(pid, {}).get("seen", 0) > 8:
+                        self.heard[pid] = (private_ip(ip), time.time())
+            except (OSError, ValueError, KeyError, AttributeError, TypeError):
+                pass
+
+    def poll(self):
+        def visit(target):
+            try:
+                self.refresh(target[1], target[0])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
+                pass
+
+        with ThreadPoolExecutor(8) as pool:
+            while True:
+                now = time.time()
+                with self.lock:
+                    targets = {pid: e["ip"] for pid, e in [*self.links.items(), *self.waiting.items()]}
+                    targets.update({pid: ip for pid, (ip, when) in self.heard.items() if now - when < 10})
+                    self.requests = {k: r for k, r in self.requests.items() if now - r["when"] < 120}
+                    self.waiting = {k: w for k, w in self.waiting.items()
+                                    if now - w["when"] < 120 and now - w.get("declined", now) < 15}
+                try:
+                    list(pool.map(visit, targets.items()))
+                except RuntimeError:
+                    return  # the app is closing
+                if self.in_use or not self.proc:
+                    self.idle_since = now
+                elif now - self.idle_since > 60:
+                    self.stop_engine()  # nobody needs it; give the memory back
+                time.sleep(2)
+
     def serve(self):
-        lender = self
+        net = self
 
         class Control(Handler):
             def do_GET(self):
-                ok = self.path == "/info"
-                self.reply(lender.info(self.client_address[0]) if ok else {}, 200 if ok else 404)
+                if self.path != "/info":
+                    return self.reply({}, 404)
+                self.reply(net.info(self.client_address[0], self.headers))
 
             def do_POST(self):
+                ip = self.client_address[0]
                 try:
-                    d = self.body(1000)
-                    err = lender.pair(self.client_address[0], d.get("code", ""), d.get("name", ""))
-                    self.reply({"error": err} if err else {"ok": True}, 403 if err else 200)
-                except ValueError:
-                    self.reply({"error": "Bad request"}, 400)
+                    d = self.body(2000)
+                    if self.path == "/request":
+                        net.asked(ip, d)
+                    elif self.path == "/unlink":
+                        pid, link = net.relation(ip, self.headers)
+                        if link != "linked":
+                            return self.reply({"error": "Not connected"}, 403)
+                        net.forget(pid)
+                    elif self.path == "/pair":  # BigAI before connect requests existed
+                        return self.reply({"error": "Update BigAI on your PC, then press Connect."}, 403)
+                    else:
+                        return self.reply({}, 404)
+                    self.reply({"ok": True})
+                except ValueError as e:
+                    self.reply({"error": str(e)}, 400)
 
         control = ThreadingHTTPServer(("0.0.0.0", CONTROL_PORT), Control)
         gate = socket.create_server(("0.0.0.0", GATE_PORT))
-        atexit.register(self.stop)
-        for job, args in ((control.serve_forever, ()), (self.gate, (gate,)), (self.announce, ())):
+        atexit.register(self.stop_engine)
+        for job, args in ((control.serve_forever, ()), (self.gate, (gate,)), (self.announce, ()),
+                          (self.listen, ()), (self.poll, ())):
             threading.Thread(target=job, args=args, daemon=True).start()
+
+    def view(self):
+        now, out = time.time(), []
+        for pid in {**self.peers, **self.links}:
+            p = self.peers.get(pid) or {"id": pid, "seen": 0, "name": self.links[pid]["name"], "cpu": "", "gpu": None,
+                                        "ip": self.links[pid]["ip"], "ram_total": 0, "ram_free": 0, "cpu_load": 0,
+                                        "busy": False, "run": None, "up_to_date": True}
+            w = self.waiting.get(pid)
+            link = "linked" if pid in self.links else ("declined" if w.get("declined") else "waiting") if w else "none"
+            online = now - p["seen"] < 12
+            if online or link == "linked":
+                out.append({**p, "online": online, "link": link, "run": p["run"] if online else None})
+        return sorted(out, key=lambda p: (p["link"] != "linked", p["name"], p["id"]))
 
 
 # ---------------------------------------------------------------- the app
@@ -283,70 +571,15 @@ class BigAI:
         self.gpu = gpu()
         self.folder = ensure_engine(bool(self.gpu))
         self.lock = threading.RLock()
-        self.peers, self.downloads = {}, {}
-        self.proc, self.status, self.error, self.model, self.used = None, "idle", "", None, []
-        self.info_cache = (0, None)
-        self.lender = Lender(self.folder, bool(self.gpu), self.me)
+        self.downloads = {}
+        self.proc, self.status, self.error, self.model = None, "idle", "", None
+        self.used, self.alloc = [], {}  # the other PCs in use, and who holds how much
         self.key = secrets.token_hex(16)  # keeps web pages and other programs out of the engine
+        self.monitor = Monitor(bool(self.gpu))
+        self.net = Network(self.folder, bool(self.gpu), self.monitor, self.run_info)
 
-    # --- finding PCs
-    def listen(self):
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        s.bind(("", ANNOUNCE_PORT))
-        while True:
-            try:
-                data, (ip, _) = s.recvfrom(1024)
-                msg = json.loads(data)
-                if msg.get("app") == "bigai" and msg["id"] != self.lender.id:
-                    known = self.peers.get(str(msg["id"]))
-                    # One PC can be heard on two addresses; keep the first that works.
-                    if not known or time.time() - known["seen"] > 6 or known["ip"] == ip:
-                        self.refresh(private_ip(ip))
-            except (OSError, ValueError, KeyError, AttributeError, TypeError):
-                pass
-
-    def refresh(self, ip):
-        c = http.client.HTTPConnection(ip, CONTROL_PORT, timeout=2)
-        try:
-            c.request("GET", "/info")
-            d = json.loads(c.getresponse().read(10000))
-        finally:
-            c.close()
-        if d.get("app") != "bigai":
-            raise ValueError("BigAI isn't running there.")
-        if d["id"] == self.lender.id:
-            raise ValueError("That's this PC.")
-        for old in [k for k, p in self.peers.items() if p["ip"] == ip and k != d["id"]]:
-            self.peers.pop(old, None)  # BigAI was restarted there
-        g = d.get("gpu")
-        self.peers[str(d["id"])] = {
-            "id": str(d["id"]), "ip": ip, "seen": time.time(), "name": str(d["name"])[:60], "cpu": str(d["cpu"])[:60],
-            "ram_total": int(d["ram_total"]), "ram_free": int(d["ram_free"]),
-            "gpu": g and {"name": str(g["name"])[:60], "total": int(g["total"]), "free": int(g["free"])},
-            "paired": bool(d["paired"]), "same_build": d["build"] == BUILD}
-
-    def add(self, ip):
-        try:
-            self.refresh(private_ip(ip))
-        except ipaddress.AddressValueError:
-            raise ValueError("Type an address like 192.168.1.20.")
-        except (OSError, http.client.HTTPException):
-            raise ValueError(f"No answer from {ip}. Is BigAI running there?")
-
-    def pair(self, pid, code):
-        peer = self.peers[pid]
-        c = http.client.HTTPConnection(peer["ip"], CONTROL_PORT, timeout=4)
-        try:
-            c.request("POST", "/pair", json.dumps({"code": re.sub(r"\s", "", str(code)), "name": socket.gethostname()}))
-            d = json.loads(c.getresponse().read(10000))
-        except OSError:
-            raise ValueError("That PC stopped answering.")
-        finally:
-            c.close()
-        if d.get("error"):
-            raise ValueError(str(d["error"])[:200])
-        self.refresh(peer["ip"])
+    def run_info(self):
+        return {"status": self.status, "model": self.model, "with": [p["id"] for p in self.used], "alloc": self.alloc}
 
     # --- models
     def models(self):
@@ -401,18 +634,29 @@ class BigAI:
         with self.lock:
             if self.status in ("loading", "ready"):
                 raise ValueError("A model is already running.")
+            if self.net.in_use:
+                raise ValueError("Another PC is running a model with this PC's memory. Use that one, or stop it there.")
             if name not in [m["file"] for m in self.models() if m["ready"]]:
                 raise ValueError("Download that model first.")
             peers = []
             for pid in peer_ids:
-                p = self.peers.get(pid)
-                if not p or time.time() - p["seen"] > 8:
-                    raise ValueError("A selected PC went offline.")
-                if not p["paired"] or not p["same_build"]:
-                    raise ValueError(f"{p['name']} isn't paired, or runs a different BigAI version.")
+                link = self.net.links.get(pid)
+                if not link:
+                    raise ValueError("Connect to that PC first.")
+                try:
+                    self.net.refresh(link["ip"], pid)  # it may have started something a moment ago
+                except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                    raise ValueError(f"{link['name']} is offline. Open BigAI there.")
+                p = self.net.peers[pid]
+                if pid not in self.net.links:
+                    raise ValueError(f"{p['name']} disconnected. Connect to it again.")
+                if not p["up_to_date"]:
+                    raise ValueError(f"{p['name']} runs a different BigAI version. Update both PCs.")
+                if p["busy"]:
+                    raise ValueError(f"{p['name']} is already busy with a model. Stop that one first.")
                 peers.append(p)
             args = ["-m", MODELS / name, "--host", "127.0.0.1", "--port", LLAMA_PORT, "-c", 8192, "-np", 1,
-                    "--fit", "on", "--jinja", "--no-webui"]
+                    "--fit", "on", "--jinja", "--no-webui", "-lv", 4]
             # Memory (MiB) to leave free per device: helpers (GPU, then RAM), then our GPU. A helper's
             # engine reports all its RAM as free, so what is already in use there has to be added.
             spare = []
@@ -426,49 +670,87 @@ class BigAI:
                 args += ["--rpc", ",".join(f"{p['ip']}:{GATE_PORT}" for p in peers)]
             with open(ROOT / "engine.log", "wb") as log:
                 self.proc = spawn(self.folder, "llama-server", args, log, LLAMA_API_KEY=self.key)
-            self.status, self.error, self.model = "loading", "", name
-            self.used = [p["name"] for p in peers]
+            self.status, self.error, self.model, self.used, self.alloc = "loading", "", name, peers, {}
             threading.Thread(target=self.watch, args=(self.proc,), daemon=True).start()
 
+    def read_alloc(self):
+        """Who holds how much of the model, from the engine's own log."""
+        alloc, compute, rpc = {}, {}, []  # the engine numbers remote devices PC by PC, GPU before RAM
+        for p in self.used:
+            rpc += [(p["id"], "gpu")] if p["gpu"] else []
+            rpc.append((p["id"], "ram"))
+        for line in (ROOT / "engine.log").read_text(errors="replace").splitlines():
+            if re.search(r"offloaded \d+/\d+ layers", line):
+                alloc, compute = {}, {}  # earlier lines were trial runs
+            m = re.search(r":\s+([A-Za-z_]+\d*)\S*\s+(?:\w+ )*buffer size =\s*([\d.]+) MiB", line)
+            if not m:
+                continue
+            device, size = m[1], int(float(m[2]) * 2**20)
+            if re.fullmatch(r"RPC\d+", device):
+                if int(device[3:]) >= len(rpc):
+                    continue
+                pid, kind = rpc[int(device[3:])]
+            else:
+                pid = self.net.id
+                kind = "gpu" if re.fullmatch(r"CUDA\d+", device) else "mapped" if device.endswith("_Mapped") else "ram"
+            entry = alloc.setdefault(pid, {"gpu": 0, "ram": 0, "mapped": 0})
+            if "compute buffer" in line:  # can be printed again with a new size
+                entry[kind] -= compute.get(device, 0)
+                compute[device] = size
+            entry[kind] += size
+        return alloc
+
     def watch(self, proc):
+        lost = None
         while proc.poll() is None:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{LLAMA_PORT}/health", timeout=2) as r:
                     ok = r.status == 200
             except OSError:
                 ok = False
-            with self.lock:
-                if self.proc is proc and self.status == "loading" and ok:
-                    self.status = "ready"
+            if self.status == "loading":
+                alloc = self.read_alloc()
+                with self.lock:
+                    if self.proc is proc:
+                        self.alloc = alloc
+                        if ok:
+                            self.status = "ready"
+            for p in list(self.used):
+                gone = time.time() - self.net.peers.get(p["id"], p)["seen"] > 45
+                if (gone or p["id"] not in self.net.links) and self.proc is proc:
+                    lost = p["name"]  # the engine only notices at the next message, so stop it here
+                    end(proc)
+                    break
             time.sleep(1)
         with self.lock:
             if self.proc is proc:
                 lines = (ROOT / "engine.log").read_text(errors="replace").splitlines()
-                bad = [l for l in lines if re.search(r"error|failed|unable|out of memory", l, re.I)]
-                self.proc, self.status = None, "failed"
-                self.error = (bad or lines or ["The engine stopped."])[-1][-300:]
+                bad = [re.sub(r"^[\d.]+ [A-Z] ", "", l) for l in lines
+                       if re.search(r"error|failed|unable|out of memory", l, re.I)]
+                if self.status == "ready" and self.used:
+                    lost = lost or self.used[0]["name"]
+                self.proc, self.status, self.alloc = None, "failed", {}
+                if lost:
+                    self.error = f"The model stopped because {lost} disconnected or stopped answering."
+                elif re.search(r"out of memory|(unable|failed) to allocate", "\n".join(bad), re.I):
+                    self.error = ("Not enough free memory on the PCs you picked. Close some apps there, "
+                                  "add a PC or pick a smaller model.")
+                else:
+                    self.error = (bad or lines or ["The engine stopped."])[-1][-300:]
+                self.used = []
 
     def stop(self):
         with self.lock:
-            proc, self.proc, self.status, self.model, self.used = self.proc, None, "idle", None, []
+            proc, self.proc, self.status, self.model, self.used, self.alloc = self.proc, None, "idle", None, [], {}
         end(proc)
 
-    def me(self):
-        when, val = self.info_cache
-        if time.time() - when > 2:
-            total, free = memory()
-            g = gpu() if self.gpu else None
-            val = {"name": socket.gethostname(), "cpu": cpu_name(), "ram_total": total, "ram_free": free,
-                   "gpu": g and {"name": g[0], "total": g[1], "free": g[2]}}
-            self.info_cache = (time.time(), val)
-        return val
-
     def state(self):
-        now = time.time()
-        return {"me": self.me(), "models": self.models(), "status": self.status, "error": self.error,
-                "model": self.model, "used": self.used,
-                "code": self.lender.code, "helping": list(self.lender.allowed.values()),
-                "peers": [{**p, "online": now - p["seen"] < 8} for p in list(self.peers.values()) if now - p["seen"] < 60]}
+        peers = self.net.view()
+        lent = next((p["id"] for p in peers if p["run"] and p["run"].get("status") in ("loading", "ready")
+                     and self.net.id in (p["run"].get("with") or [])), None)
+        return {"me": {"id": self.net.id, "name": self.net.name, **self.monitor.now}, "peers": peers,
+                "requests": [{"id": k, "name": r["name"], "ip": r["ip"]} for k, r in list(self.net.requests.items())],
+                "models": self.models(), "run": self.run_info(), "error": self.error, "lent_to": lent}
 
     def run(self, open_browser):
         app = self
@@ -497,13 +779,15 @@ class BigAI:
                     if self.path == "/api/chat":
                         return self.chat(d)
                     actions = {
-                        "/api/add": lambda: app.add(d["ip"]),
-                        "/api/pair": lambda: app.pair(d["id"], d["code"]),
+                        "/api/add": lambda: app.net.add(d["ip"]),
+                        "/api/connect": lambda: app.net.connect(d["id"]),
+                        "/api/answer": lambda: app.net.answer(d["id"], d["allow"] is True),
+                        "/api/disconnect": lambda: app.net.disconnect(d["id"]),
+                        "/api/rename": lambda: app.net.rename(d["name"]),
                         "/api/download": lambda: app.download(d["file"]),
                         "/api/cancel": lambda: app.downloads.get(d["file"], {}).update(cancel=True),
                         "/api/start": lambda: app.start(d["file"], d.get("peers", [])),
                         "/api/stop": app.stop,
-                        "/api/unshare": app.lender.stop,
                     }
                     if self.path not in actions:
                         return self.reply({"error": "Not found"}, 404)
@@ -541,12 +825,10 @@ class BigAI:
 
         MODELS.mkdir(exist_ok=True)
         atexit.register(self.stop)
-        self.lender.serve()
+        self.net.serve()
         server = ThreadingHTTPServer(("127.0.0.1", UI_PORT), App)
-        threading.Thread(target=self.listen, daemon=True).start()
         url = f"http://localhost:{UI_PORT}"
-        print(f"BigAI is running at {url}  (Ctrl+C to quit)\n"
-              f"Pairing code for this PC: {self.lender.code}", flush=True)
+        print(f"BigAI is running at {url}  (Ctrl+C to quit)", flush=True)
         if open_browser:
             webbrowser.open(url)
         server.serve_forever()

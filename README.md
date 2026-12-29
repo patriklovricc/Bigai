@@ -4,7 +4,7 @@ Run one language model across the PCs on your home network. When a model is too 
 BigAI borrows memory from another. It has a simple chat page and uses
 [llama.cpp](https://github.com/ggml-org/llama.cpp) to run the models.
 
-![BigAI with two PCs selected](docs/screenshot.png)
+![The monitor, with a small test model split across two PCs](docs/screenshot.png)
 
 ## What to expect
 
@@ -32,14 +32,18 @@ an RTX 3050 6GB, an i3-10100F and 16 GB of RAM. That is from two short replies, 
 
    The first run downloads the llama.cpp engine and checks its checksum. Then a page opens at
    `http://localhost:8800`.
-3. PCs find each other. To borrow a PC's memory, type the code it shows into the PC you want to use.
-4. Pick a model, download it and press **Start model**.
+3. PCs find each other. Press **Connect** on one and **Allow** on the other. They reconnect by themselves
+   after a restart.
+4. On **one** PC, pick a model, download it and press **Start**. The other PC joins by itself, so don't start
+   anything there. It shows who is running the model.
+
+The **Monitor** tab shows how much of the model each PC holds, next to its memory and processor use.
 
 Any PC can start a model, and only that PC needs the model file. You can also put your own `.gguf`
 files in `models/`.
 
-Use `python bigai.py --no-browser` to start it without opening a page. The pairing code is printed in
-the terminal.
+Use `python bigai.py --no-browser` to start it without opening a page. You still need the
+page on that PC to press Allow.
 
 ## If something doesn't work
 
@@ -52,16 +56,18 @@ the terminal.
 
 Only use BigAI on a network you trust.
 
-- A PC lends nothing until someone enters its code. **Stop** ends access and changes the code.
-- Traffic between PCs isn't encrypted, and paired PCs are recognised by their IP address.
+- A PC lends nothing until someone presses **Allow** on it. **Disconnect** ends access.
+- Connections are saved in `config.json`. It holds the keys, so don't share it.
+- Traffic between PCs isn't encrypted, including the key sent when you first connect. While connected, a PC is
+  recognised by its IP address.
 - llama.cpp describes its RPC feature as experimental and insecure. BigAI keeps it on localhost and only
-  lets paired PCs through, but a paired PC has full access to it.
+  lets connected PCs through, but a connected PC has full access to it.
 - The chat page is only reachable from the PC it runs on.
 
 ## Status
 
-This is an early version. Splitting a model has been tested between two copies on a simulated network,
-but not yet between two physical PCs. The Windows version is untested.
+This is an early version. An earlier build ran a 22.4 GB model across two real Linux PCs. The current
+connection and monitor features have only been tested on a simulated network. The Windows version is untested.
 
 ## License
 
