@@ -56,6 +56,7 @@ textarea{width:100%;border:0;background:none;resize:none;outline:none;max-height
 #split{height:30px;border-radius:9px;margin-top:12px}
 .pcs{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
 .pc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.pc.mine{border:2px solid var(--a)}.pcname{display:flex;gap:11px;align-items:center}.pcname i{width:14px;height:34px;border-radius:5px;flex:none}.pcname b{font-size:18px}
 .big{font-size:26px;font-weight:600;letter-spacing:-.02em;margin:8px 0 0;font-variant-numeric:tabular-nums}
 .meter{margin-top:14px;font-size:13px}.meter .head{margin-bottom:5px}.meter .bar{height:11px}.meter span:last-child{color:var(--dim);font-variant-numeric:tabular-nums}
 dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:24px;max-width:420px}
@@ -69,7 +70,7 @@ dialog::backdrop{background:#0008}dialog h2{font-size:19px}dialog .row{margin-to
     <form class="row" id="add"><input type="text" id="ip" placeholder="192.168.1.20" aria-label="PC address"><button>Connect</button></form></details>
   </section>
   <section id="modelbox"><h2>Model</h2><div class="list" id="models" role="radiogroup" aria-label="Model"></div></section>
-  </div><section class="run"><h2 id="runtitle">Start</h2><div class="need" id="need"></div><div class="bar" id="bar"></div><div class="key" id="key"></div><p class="dim" id="advice"></p>
+  </div><section class="run"><h2 id="runtitle">Start</h2><div class="thin" id="prog" style="margin:0 0 9px" hidden><i id="progbar"></i></div><div class="need" id="need"></div><div class="bar" id="bar"></div><div class="key" id="key"></div><p class="dim" id="advice"></p>
     <div class="row"><button class="go" id="run" style="flex:1;white-space:normal"></button></div><p class="err" id="err" role="alert" style="margin-top:8px"></p></section>
 </aside>
 <main>
@@ -91,9 +92,18 @@ const short=f=>(f||'').replace('.gguf','').replace('-UD-',' ').replace(/-(IQ|Q)(
 const and=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1);
 const active=r=>!!r&&(r.status==='loading'||r.status==='ready');
 const peer=id=>S.peers.find(p=>p.id===id);
-// Two PCs with the same name get their address added.
-const label=p=>[S.me,...S.peers].filter(x=>x.name===p.name).length>1&&p.ip?`${p.name} (${p.ip})`:p.name;
-const nameOf=id=>id===S.me.id?'this PC':peer(id)?label(peer(id)):'another PC';
+// Two PCs with the same name get something added that tells them apart.
+const all=()=>[S.me,...S.peers],twins=p=>all().filter(x=>x.name===p.name);
+const chip=p=>(p.cpu||'').replace(/^(Intel|AMD)\s+/,'').replace(/^Core\s+/,'');
+const label=p=>{const t=twins(p);return t.length<2?p.name:t.filter(x=>chip(x)===chip(p)).length<2?`${p.name} with ${chip(p)}`:p.ip?`${p.name} at ${p.ip}`:p.name};
+const clock=s=>s<60?`${s} s`:`${Math.floor(s/60)} min ${s%60} s`;
+// In sentences, "the other PC" is clearer than a name both PCs share.
+const say=p=>twins(p).length>1&&S.peers.filter(x=>x.link==='linked').length===1?'the other PC':label(p);
+const cap=s=>s[0].toUpperCase()+s.slice(1);
+const nameOf=id=>id===S.me.id?'this PC':peer(id)?say(peer(id)):'another PC';
+const held=a=>a?a.gpu+a.ram+a.mapped:0;
+// The engine can decide it doesn't need a PC it was offered.
+const helps=(run,id)=>run.with.includes(id)&&(!Object.keys(run.alloc||{}).length||held(run.alloc[id])>0);
 const lend=p=>Math.max(0,p.ram_free-1.5e9)+(p.gpu?Math.max(0,p.gpu.free-.8e9):0);
 const need=()=>S.models.find(m=>m.file===model).size*1.05+.6e9;
 const usable=()=>S.peers.filter(p=>p.link==='linked'&&p.online&&p.up_to_date&&!p.busy);
@@ -113,30 +123,30 @@ function draw(force){
   if(now!==sig||force){sig=now;const f=document.activeElement?.dataset?.k;drawPcs(live,lent);drawModels(live);if(f)document.querySelector(`[data-k="${CSS.escape(f)}"]`)?.focus()}
   drawStart(live,lent);drawRequest();
   if((lent?.id||null)!==wasLent){wasLent=lent?.id||null;if(lent)show('monitor')}
-  $('status').textContent=live?`${S.run.status==='loading'?'Loading ':''}${short(S.run.model)} on ${and(['this PC',...S.run.with.map(nameOf)])}`:S.run.status==='failed'?"The model didn't start or stopped":'';
+  $('status').textContent=live?S.run.status==='loading'?'Loading '+short(S.run.model):short(S.run.model)+' is ready':S.run.status==='failed'?"The model didn't start or stopped":'';
   $('notice').hidden=!(lent||solo);
-  if(lent)$('notice').textContent=`${label(lent)} ${lent.run.status==='loading'?'is starting':'is running'} ${short(lent.run.model)} and this PC is helping. You don't need to start anything here. Chat on ${label(lent)}.`;
-  else if(solo)$('notice').textContent=`${label(solo)} is running ${short(solo.run.model)} without using this PC.`;
+  if(lent)$('notice').textContent=`${cap(say(lent))} started a model${helps(lent.run,S.me.id)?' and this PC is helping':''}. You don't need to do anything here. Chat on ${say(lent)}.`;
+  else if(solo)$('notice').textContent=`${cap(say(solo))} is running ${short(solo.run.model)} without using this PC.`;
   if(S.run.status==='failed'&&!$('err').textContent)$('err').textContent=S.error;
   $('send').disabled=S.run.status!=='ready'&&!abort;$('ask').hidden=tab!=='chat'||!!lent;
-  if(!chat.length){const [t,d]=lent?[`Chat on ${label(lent)}`,'That PC started the model. This one is lending it memory.']:S.run.status==='ready'?['Ask it something','Everything stays on your network.']:
-    S.run.status==='loading'?['Loading the model','This can take a few minutes, longer when it has to reach another PC.']:['Start a model to chat','Pick a model on the left and start it on one PC.'];
+  if(!chat.length){const [t,d]=lent?[`Chat on ${say(lent)}`,'The model was started there. This PC only lends it memory.']:S.run.status==='ready'?['Ask it something','Everything stays on your network.']:
+    S.run.status==='loading'?['Loading the model',S.run.with.length?'The first time takes longest, because the other PC has to receive its part. It keeps a copy for next time.':'This can take a minute or two.']:['Start a model to chat','Pick a model on the left and start it on one PC.'];
     $('log').replaceChildren(el('div',{className:'empty'},el('b',{textContent:t}),d))}
   if(tab==='monitor')drawMonitor()}
 
 function drawPcs(live,lent){
   const m=S.me,btn=(text,k,fn,cls='')=>{const b=el('button',{textContent:text,className:cls,onclick:fn});b.dataset.k=k;return b};
   const cards=S.peers.map(p=>{
-    const on=p.link==='linked',n=label(p),picked=on&&(live?S.run.with.includes(p.id):chosen().includes(p));
+    const on=p.link==='linked',n=label(p),picked=on&&(live?helps(S.run,p.id):chosen().includes(p));
     const state=!on?'Not connected':p.online?'Connected':'Offline',rows=[];
     if(!p.up_to_date)rows.push(el('p',{className:'dim',textContent:'Runs a different BigAI version. Update both PCs.'}));
     else if(p.link==='none')rows.push(el('div',{className:'row'},btn('Connect','c'+p.id,()=>act('connect',{id:p.id}),'go')));
-    else if(p.link==='waiting')rows.push(el('p',{textContent:`Now press Allow on ${n}.`,style:'margin-top:6px'}),btn('Cancel','x'+p.id,()=>act('disconnect',{id:p.id}),'link'));
+    else if(p.link==='waiting')rows.push(el('p',{textContent:`Now press Allow on ${twins(p).length>1?'that PC':n}.`,style:'margin-top:6px'}),btn('Cancel','x'+p.id,()=>act('disconnect',{id:p.id}),'link'));
     else if(p.link==='declined')rows.push(el('p',{className:'err',textContent:`${n} declined.`}));
     else{
       if(!p.online)rows.push(el('p',{className:'dim',textContent:'Open BigAI there and it reconnects by itself.'}));
-      else if(lent?.id===p.id)rows.push(el('p',{className:'dim',textContent:'Running the model with help from this PC.'}));
-      else if(live)rows.push(el('p',{className:'dim',textContent:picked?'Helping with the model.':'Not used for this model.'}));
+      else if(lent?.id===p.id)rows.push(el('p',{className:'dim',textContent:'Started the model. This PC is helping it.'}));
+      else if(live)rows.push(el('p',{className:'dim',textContent:picked?'Helping with the model.':'Not needed for this model.'}));
       else if(p.busy)rows.push(el('p',{className:'dim',textContent:'Busy with a model.'}));
       else{const c=el('input',{type:'checkbox',checked:picked,onchange:e=>{use[p.id]=e.target.checked;draw(true)}});c.dataset.k='u'+p.id;
         rows.push(el('label',{className:'use row'},c,`Use its memory (${gb(lend(p))} free)`))}
@@ -144,7 +154,7 @@ function drawPcs(live,lent){
     return el('div',{className:'item'+(picked||lent?.id===p.id?' on':'')},el('div',{},el('div',{className:'head'},el('b',{textContent:n}),el('span',{className:'state'+(on&&p.online?' yes':''),textContent:state})),
       el('p',{className:'dim',textContent:[p.gpu?.name,p.cpu].filter(Boolean).join(', ')}),...rows))});
   $('pcs').replaceChildren(el('div',{className:'item on'},el('div',{},el('div',{className:'head'},el('b',{textContent:m.name}),el('span',{className:'dim',textContent:'This PC'})),
-    el('p',{className:'dim',textContent:[m.gpu?.name,m.cpu].filter(Boolean).join(', ')}),btn('Rename','rename',()=>{$('newname').value=m.name;$('rename').showModal();$('newname').select()},'link'))),
+    el('p',{className:'dim',textContent:[m.gpu?.name,m.cpu].filter(Boolean).join(', ')}),twins(m).length>1?el('p',{className:'dim',textContent:`Another PC is also called ${m.name}. Rename one to tell them apart.`}):null,btn('Rename','rename',()=>{$('newname').value=m.name;$('rename').showModal();$('newname').select()},'link'))),
     ...cards,...(cards.length?[]:[el('p',{className:'dim',textContent:'Looking for other PCs. Open BigAI on your other PC and it shows up here.'})]))}
 
 function drawModels(live){
@@ -158,12 +168,15 @@ function drawModels(live){
       m.error?el('p',{className:'err',textContent:m.error}):null))}))}
 
 function drawStart(live,lent){
-  const m=S.models.find(x=>x.file===model),helpers=chosen(),names=helpers.map(label),n=need();
+  const m=S.models.find(x=>x.file===model),helpers=chosen(),names=helpers.map(say),n=need();
   $('modelbox').hidden=!!lent;$('run').parentElement.hidden=!!lent;
   for(const id of ['need','bar','key'])$(id).hidden=live||!!lent;
-  if(lent){$('runtitle').textContent=`Lending memory to ${label(lent)}`;$('advice').textContent=`There's nothing to start here. To run a different model, stop this one on ${label(lent)}.`;return}
-  if(live){$('runtitle').textContent=S.run.status==='loading'?'Loading':'Running';
-    $('advice').textContent=S.run.with.length?`${and(S.run.with.map(nameOf))} joined by itself. Don't start a model there.`:'Running on this PC only.';
+  if(lent){$('prog').hidden=true;$('runtitle').textContent=`Helping ${say(lent)}`;$('advice').textContent=`Nothing to do here. Just leave BigAI open. To use this PC for another model, press Stop model on ${say(lent)}.`;return}
+  const loading=S.run.status==='loading',pct=S.run.progress;$('prog').hidden=!(live&&loading&&pct!=null);
+  if(live){const ids=S.run.with.filter(i=>helps(S.run,i)),others=and(ids.map(nameOf)),many=ids.length>1;
+    $('runtitle').textContent=loading?`Loading${pct!=null?` ${pct}%`:''}, ${clock(S.run.seconds)}`:'Ready to chat';
+    $('progbar').style.width=(pct||0)+'%';
+    $('advice').textContent=(others?`This PC and ${others} are sharing the model.`:'The model runs on this PC only.')+(loading?' You can chat when it finishes.':'')+(others?` Leave BigAI open on ${many?'the other PCs':others}.`:'');
     $('run').textContent='Stop model';$('run').disabled=busy;return}
   $('runtitle').textContent='Start';
   const ps=[];if(S.me.gpu)ps.push(['Graphics card',Math.max(0,S.me.gpu.free-.8e9),'var(--a)']);ps.push(['This PC',Math.max(0,S.me.ram_free-1.5e9),'var(--c)']);
@@ -174,7 +187,7 @@ function drawStart(live,lent){
   $('key').replaceChildren(...ps.map(p=>el('span',{},el('i',{style:'background:'+p[2]}),`${p[0]} ${gb(p[1])}`)));
   const fits=n<=lend(S.me);
   $('advice').textContent=(n>total?`About ${gb(n-total)} short. ${usable().length>helpers.length?'Tick another PC, close':'Connect a PC, close'} some apps or pick a smaller model. It can still run from disk, but slowly.`:
-    names.length?fits?'This fits on this PC alone, which is probably faster.':`Fits when ${and(names)} helps.`:'Fits on this PC.')+(names.length?` Start it here only. ${and(names)} joins by itself.`:'');
+    names.length?fits?'This fits on this PC alone, which is probably faster.':`Fits when ${and(names)} helps.`:'Fits on this PC.')+(names.length?` Start it here only. ${cap(and(names))} joins by itself.`:'');
   $('run').textContent=names.length?`Start on this PC with ${and(names)}`:'Start on this PC';$('run').disabled=busy||!m.ready}
 
 function drawRequest(){
@@ -192,24 +205,26 @@ function meter(name,parts,total,text){
     el('div',{className:'bar',role:'img',ariaLabel:`${name}: ${text}`},...parts.filter(([v])=>v>0).map(([v,c])=>el('i',{style:`width:${Math.min(100,v/total*100)}%;background:${c}`}))))}
 function drawMonitor(){
   const lent=S.lent_to&&peer(S.lent_to),run=active(S.run)?S.run:lent?lent.run:null,owner=run?(run===S.run?S.me.id:lent.id):null;
-  const pcs=[S.me,...S.peers.filter(p=>p.link==='linked'&&p.online)],part=id=>run?.alloc?.[id],sum=a=>a?a.gpu+a.ram+a.mapped:0;
-  const colours=['var(--a)','var(--b)','var(--c)','var(--other)'],who=p=>p.id===S.me.id?`${p.name} (this PC)`:label(p);
+  const pcs=[S.me,...S.peers.filter(p=>p.link==='linked'&&p.online)],part=id=>run?.alloc?.[id],sum=held;
+  const colours=['var(--a)','var(--b)','var(--c)','var(--other)'],mine=p=>p.id===S.me.id,who=p=>mine(p)?'This PC':label(p);
+  const helpers=run?run.with.filter(i=>helps(run,i)).map(nameOf):[];
+  const story=!run?'':(owner===S.me.id?'You started it on this PC.':`It was started on ${say(lent)}.`)+(helpers.length?` ${cap(and(helpers))} ${helpers.length>1?'help':'helps'} by holding part of it.`:'');
   const total=pcs.reduce((t,p)=>t+sum(part(p.id)),0),out=[];
-  out.push(total?el('section',{},el('h2',{textContent:short(run.model)}),el('p',{className:'dim',textContent:`${run.status==='loading'?'Loading. It will use':'Uses'} ${gb(total)} in total, including working memory.`}),
+  out.push(total?el('section',{},el('h2',{textContent:short(run.model)}),el('p',{className:'dim',textContent:`${story} ${run.status==='loading'?`Loading${run.progress!=null?` ${run.progress}%`:''}. It will use`:'It uses'} ${gb(total)} in total.`}),
     el('div',{className:'bar',id:'split'},...pcs.map((p,i)=>el('i',{style:`width:${sum(part(p.id))/total*100}%;background:${colours[i%4]}`}))),
     el('div',{className:'key'},...pcs.filter(p=>sum(part(p.id))).map(p=>el('span',{},el('i',{style:'background:'+colours[pcs.indexOf(p)%4]}),`${who(p)} ${gb(sum(part(p.id)))}, ${Math.round(sum(part(p.id))/total*100)}%`)))):
     el('section',{},el('h2',{textContent:run?'Loading '+short(run.model):'No shared model running'}),el('p',{className:'dim',textContent:run?'Working out how to split it.':'Start a model to see how much of it each PC holds.'})));
   out.push(el('div',{className:'pcs'},...pcs.map(p=>{
-    const solo=!sum(part(p.id))&&active(p.run)?p.run.alloc?.[p.id]:null,q=solo||part(p.id)||{gpu:0,ram:0,mapped:0},held=q.ram+q.mapped;
+    const solo=!sum(part(p.id))&&active(p.run)?p.run.alloc?.[p.id]:null,q=solo||part(p.id)||{gpu:0,ram:0,mapped:0},inram=q.ram+q.mapped;
     // Memory-mapped parts of the model count as free to the system, so only "ram" is part of what's in use.
     const other=Math.max(0,p.ram_total-p.ram_free-q.ram),gother=p.gpu?Math.max(0,p.gpu.total-p.gpu.free-q.gpu):0;
-    const role=p.id===owner?'Runs the model':solo?'Runs its own model':sum(q)?'Lending memory':'Not in use';
-    return el('section',{className:'pc'},el('div',{className:'head'},el('b',{textContent:who(p)}),el('span',{className:'dim',textContent:role})),
-      el('p',{className:'big',textContent:gb(sum(q))}),el('p',{className:'dim',textContent:solo?'used by its own model':'used by the shared model'}),
-      meter('Memory',[[held,'var(--a)'],[other,'var(--other)']],p.ram_total,`${gbs(held)} model, ${gbs(other)} other, of ${gb(p.ram_total)}`),
-      p.gpu?meter('Graphics memory',[[q.gpu,'var(--a)'],[gother,'var(--other)']],p.gpu.total,`${gbs(q.gpu)} model, ${gbs(gother)} other, of ${gb(p.gpu.total)}`):null,
-      meter('Processor',[[p.cpu_load,'var(--c)']],100,`${p.cpu_load}%`))})));
-  out.push(el('div',{className:'key'},el('span',{},el('i',{style:'background:var(--a)'}),'Model'),el('span',{},el('i',{style:'background:var(--other)'}),'Other apps'),el('span',{},el('i',{style:'background:var(--line)'}),'Free')));
+    const it=mine(p)?'this PC':'it',role=p.id===owner?(mine(p)?'You started the model here. Chat here.':'The model was started on this one. Chat there.'):solo?'Runs a model of its own.':sum(q)?(mine(p)?'Lends memory to the other PC. Nothing to do here.':'Lends memory to this PC. Nothing to do there.'):'Not used by a model.';
+    return el('section',{className:'pc'+(mine(p)?' mine':'')},el('div',{className:'pcname'},el('i',{style:'background:'+colours[pcs.indexOf(p)%4]}),el('div',{},el('b',{textContent:mine(p)?'This PC':'Other PC'}),el('p',{className:'dim',textContent:label(p)}))),
+      el('p',{textContent:role,style:'margin-top:10px'}),el('p',{className:'big',textContent:gb(sum(q))}),el('p',{className:'dim',textContent:total||solo?`of the model is on ${it}`:'in use by models'}),
+      meter('Memory',[[inram,colours[pcs.indexOf(p)%4]],[other,'var(--other)']],p.ram_total,`${gbs(inram)} model, ${gbs(other)} other, of ${gb(p.ram_total)}`),
+      p.gpu?meter('Graphics memory',[[q.gpu,colours[pcs.indexOf(p)%4]],[gother,'var(--other)']],p.gpu.total,`${gbs(q.gpu)} model, ${gbs(gother)} other, of ${gb(p.gpu.total)}`):null,
+      meter('Processor',[[p.cpu_load,'var(--other)']],100,`${p.cpu_load}%`))})));
+  out.push(el('div',{className:'key'},el('span',{},'In the memory bars, colour is the model.'),el('span',{},el('i',{style:'background:var(--other)'}),'Other apps'),el('span',{},el('i',{style:'background:var(--line)'}),'Free')));
   $('monitor').replaceChildren(...out)}
 function show(t){tab=t;for(const x of ['chat','monitor'])$('t-'+x).setAttribute('aria-selected',x===t);
   $('log').hidden=t!=='chat';$('monitor').hidden=t!=='monitor';$('clear').hidden=t!=='chat';$('ask').hidden=t!=='chat'||!!S?.lent_to;if(S&&t==='monitor')drawMonitor()}

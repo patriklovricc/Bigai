@@ -115,6 +115,19 @@ def spawn(folder, program, args, log, **extra):
     return subprocess.Popen([str(exe), *map(str, args)], env=env, stdout=log, stderr=subprocess.STDOUT)
 
 
+def bytes_read(proc):
+    """How much a program has read from disk so far, or None if the system won't say."""
+    try:
+        if sys.platform == "win32":
+            counters = (ctypes.c_ulonglong * 6)()
+            ok = ctypes.windll.kernel32.GetProcessIoCounters(ctypes.c_void_p(int(proc._handle)), counters)
+            return counters[3] if ok else None
+        with open(f"/proc/{proc.pid}/io") as f:
+            return int(re.search(r"rchar: (\d+)", f.read())[1])
+    except (OSError, TypeError):
+        return None
+
+
 def end(proc):
     if proc and proc.poll() is None:
         proc.terminate()
@@ -573,13 +586,15 @@ class BigAI:
         self.lock = threading.RLock()
         self.downloads = {}
         self.proc, self.status, self.error, self.model = None, "idle", "", None
+        self.started, self.progress, self.direct = 0, None, False
         self.used, self.alloc = [], {}  # the other PCs in use, and who holds how much
         self.key = secrets.token_hex(16)  # keeps web pages and other programs out of the engine
         self.monitor = Monitor(bool(self.gpu))
         self.net = Network(self.folder, bool(self.gpu), self.monitor, self.run_info)
 
     def run_info(self):
-        return {"status": self.status, "model": self.model, "with": [p["id"] for p in self.used], "alloc": self.alloc}
+        return {"status": self.status, "model": self.model, "with": [p["id"] for p in self.used], "alloc": self.alloc,
+                "progress": self.progress, "seconds": int(time.time() - self.started) if self.status == "loading" else 0}
 
     # --- models
     def models(self):
@@ -657,13 +672,29 @@ class BigAI:
                 peers.append(p)
             args = ["-m", MODELS / name, "--host", "127.0.0.1", "--port", LLAMA_PORT, "-c", 8192, "-np", 1,
                     "--fit", "on", "--jinja", "--no-webui", "-lv", 4]
+            here = self.monitor.now
+            need = (MODELS / name).stat().st_size * 1.05 + 0.6 * GB
+            graphics = sum(max(0, m["gpu"]["free"] - 0.8 * GB) for m in [here, *peers] if m["gpu"])
+            room = [max(0, p["ram_free"] - 1.5 * GB) for p in peers]
+            share = 1.0  # how much of their free RAM the helpers give
+            if self.gpu or not any(p["gpu"] for p in peers):
+                # Fill this PC first. What goes to a helper has to travel, and usually runs slower there.
+                wanted = need - graphics - max(0, here["ram_free"] - 3 * GB)
+                share = min(1, max(0.1, wanted / max(1, sum(room))))
             # Memory (MiB) to leave free per device: helpers (GPU, then RAM), then our GPU. A helper's
-            # engine reports all its RAM as free, so what is already in use there has to be added.
+            # engine reports all its RAM as free, so the margin is everything it shouldn't use.
             spare = []
-            for p in peers:
+            for p, r in zip(peers, room):
                 spare += [768] if p["gpu"] else []
-                spare.append(int((p["ram_total"] - p["ram_free"] + 1.5 * GB) / 2**20))
+                spare.append(int((p["ram_total"] - r * share) / 2**20))
             spare += [768] if self.gpu else []
+            # Direct reading goes through the file once instead of twice, but then this PC's part has to
+            # stay in RAM. If that would be tight, the default lets the system drop and re-read it.
+            if need - graphics - sum(room) * share <= here["ram_free"] - 2.5 * GB:
+                args += ["--load-mode", "dio"]
+                self.direct = True
+            else:
+                self.direct = False
             if spare:
                 args += ["--fit-target", ",".join(map(str, spare))]
             if peers:
@@ -671,6 +702,7 @@ class BigAI:
             with open(ROOT / "engine.log", "wb") as log:
                 self.proc = spawn(self.folder, "llama-server", args, log, LLAMA_API_KEY=self.key)
             self.status, self.error, self.model, self.used, self.alloc = "loading", "", name, peers, {}
+            self.started, self.progress = time.time(), None
             threading.Thread(target=self.watch, args=(self.proc,), daemon=True).start()
 
     def read_alloc(self):
@@ -701,15 +733,18 @@ class BigAI:
         return alloc
 
     def watch(self, proc):
-        lost = None
+        lost, size = None, (MODELS / self.model).stat().st_size
         while proc.poll() is None:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{LLAMA_PORT}/health", timeout=2) as r:
                     ok = r.status == 200
             except OSError:
                 ok = False
-            if self.status == "loading":
+            if self.status == "loading" and self.proc is proc:
                 alloc = self.read_alloc()
+                read = bytes_read(proc) if self.direct else None
+                if read is not None:  # the last bit is setting up, not reading
+                    self.progress = min(99, int(100 * read / size))
                 with self.lock:
                     if self.proc is proc:
                         self.alloc = alloc
