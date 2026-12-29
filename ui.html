@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BigAI</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#eef2f1,#111918);--card:light-dark(#fff,#192422);--line:light-dark(#d5dedb,#2b3936);
+--ink:light-dark(#152421,#e4eeeb);--dim:light-dark(#566863,#94a8a2);
+--a:light-dark(#0b7261,#4cc4ab);--on:light-dark(#fff,#08211c);--b:light-dark(#d9822b,#eda55a);--c:light-dark(#7fb8ac,#2f7c6d);--bad:light-dark(#b3372b,#f08b7e)}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100dvh;display:grid;grid-template-columns:360px 1fr;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+aside{overflow:hidden;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.top{flex:1;overflow:auto;padding:20px 18px;display:flex;flex-direction:column;gap:24px;scrollbar-width:thin}.run{padding:16px 18px 18px;border-top:1px solid var(--line)}
+h1{font-size:22px;margin:0;letter-spacing:-.02em}h2{font-size:15px;margin:0 0 10px}
+p{margin:0}.dim{color:var(--dim);font-size:13px}.err{color:var(--bad);font-size:13px;overflow-wrap:anywhere}.err:empty{display:none}
+button,input,textarea{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:7px 14px;cursor:pointer;white-space:nowrap}
+button:hover:not(:disabled){border-color:var(--a)}button:disabled{opacity:.5;cursor:default}
+.go{background:var(--a);border-color:var(--a);color:var(--on);font-weight:600}
+:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+input[type=text]{border:1px solid var(--line);background:var(--bg);border-radius:9px;padding:7px 10px;min-width:0;width:100%}
+input[type=checkbox],input[type=radio]{accent-color:var(--a);width:17px;height:17px;margin:3px 0 0;flex:none}
+.code{color:var(--ink);font-weight:600;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.list{display:grid;gap:8px}
+.item{display:flex;gap:11px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.item>div{flex:1;min-width:0}.item b{display:block;font-weight:600;overflow-wrap:anywhere}
+.item.on{border-color:var(--a)}
+.row{display:flex;gap:8px;margin-top:9px;align-items:center}
+.bar{height:16px;border-radius:6px;background:var(--line);display:flex;gap:2px;overflow:hidden;position:relative}
+.bar i{display:block}.need{position:relative;height:20px;font-size:12px}
+.need span{position:absolute;border-right:2px solid var(--ink);padding-right:5px;height:100%;text-align:right;white-space:nowrap;left:0;min-width:100px}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--dim);margin:8px 0}
+.key i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+.thin{height:5px;border-radius:3px;background:var(--line);margin-top:9px;overflow:hidden}.thin i{display:block;height:100%;background:var(--a)}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
+header{padding:16px 28px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:67px}
+#log{flex:1;overflow:auto;padding:28px}#log>div{max-width:720px;margin:0 auto 22px;overflow-wrap:anywhere}
+.you{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;white-space:pre-wrap}
+.text{white-space:pre-wrap}.text pre{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:12px;overflow:auto;font-size:13px;white-space:pre}
+code{font-family:ui-monospace,monospace;font-size:.92em}
+details{color:var(--dim);font-size:13px;margin-bottom:8px;white-space:pre-wrap}
+.empty{text-align:center;padding-top:18vh;color:var(--dim)}.empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
+form.ask{padding:0 28px 22px;max-width:776px;width:100%;margin:0 auto}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.box:focus-within{border-color:var(--a)}
+textarea{width:100%;border:0;background:none;resize:none;outline:none;max-height:180px;display:block}
+.box .row{justify-content:space-between}label.t{display:flex;gap:7px;font-size:13px;color:var(--dim)}
+@media(max-width:800px){body{display:block;height:auto}aside{border-right:0;border-bottom:1px solid var(--line)}main{height:100dvh}}
+</style></head><body>
+<aside><div class="top">
+  <h1>BigAI</h1>
+  <section><h2>PCs</h2><div class="list" id="pcs"></div>
+    <details style="margin-top:10px"><summary>Add a PC</summary><div style="white-space:normal;margin-top:6px">Run BigAI on the other PC too. It shows up here by itself. If it doesn't, type its address.</div>
+    <form class="row" id="add"><input type="text" id="ip" placeholder="192.168.1.20" aria-label="PC address"><button>Add</button></form></details>
+  </section>
+  <section><h2>Model</h2><div class="list" id="models" role="radiogroup" aria-label="Model"></div></section>
+  </div><section class="run"><h2>Memory</h2><div class="need" id="need"></div><div class="bar" id="bar"></div><div class="key" id="key"></div><p class="dim" id="advice"></p>
+    <div class="row"><button class="go" id="run" style="flex:1"></button></div><p class="err" id="err" role="alert"></p></section>
+</aside>
+<main>
+  <header><div id="status" aria-live="polite"></div><button id="clear">New chat</button></header>
+  <div id="log"></div>
+  <form class="ask" id="ask"><div class="box"><textarea id="msg" rows="2" placeholder="Message" aria-label="Message"></textarea>
+    <div class="row"><label class="t"><input type="checkbox" id="think" style="margin:1px 0 0">Think first (slower)</label><button class="go" id="send">Send</button></div></div></form>
+</main>
+<script>
+const $=id=>document.getElementById(id), gb=n=>(n/1e9).toFixed(1)+' GB';
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids.filter(k=>k!=null));return e};
+let S=null,model=null,picked=new Set(),chat=[],abort=null,sig='',busy=false;
+const short=f=>f.replace('.gguf','').replace('-UD-',' ').replace(/-(IQ|Q)(\d)/,' $1$2');
+async function api(path,body){
+  const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  const d=await r.json();if(d.error&&!r.ok)throw Error(d.error);return d}
+async function act(path,body){$('err').textContent='';try{S=await api(path,body);draw(true);return true}catch(e){$('err').textContent=e.message;return false}}
+async function poll(){try{S=await api('state');draw()}catch{$('status').textContent='BigAI has stopped. Start it again in the terminal.'}setTimeout(poll,1500)}
+const lend=p=>Math.max(0,p.ram_free-1.5e9)+(p.gpu?Math.max(0,p.gpu.free-.8e9):0);
+function pools(){
+  const m=S.me,out=[];
+  if(m.gpu)out.push(['Graphics card',Math.max(0,m.gpu.free-.8e9),'var(--a)']);
+  out.push(['This PC',Math.max(0,m.ram_free-1.5e9),'var(--c)']);
+  for(const p of S.peers)if(picked.has(p.id))out.push([p.name,lend(p),'var(--b)']);
+  return out}
+function draw(force){
+  const live=S.status==='loading'||S.status==='ready';
+  for(const id of picked){const p=S.peers.find(p=>p.id===id);if(!p||!p.online||!p.paired)picked.delete(id)}
+  if(!model||!S.models.some(m=>m.file===model))model=(S.models.find(m=>m.ready)||S.models[0]).file;
+  if(S.model)model=S.model;
+  const now=JSON.stringify([S.peers.map(p=>[p.id,p.ip,p.online,p.paired,Math.round(p.ram_free/3e8)]),S.code,S.helping,S.models,S.status,model,[...picked]]);
+  // Leave the lists alone while someone is typing a code.
+  if((now!==sig&&!$('pcs').contains(document.activeElement))||force){sig=now;drawPcs(live);drawModels(live)}
+  drawMemory(live);
+  $('status').textContent={idle:'No model running',loading:`Loading ${short(S.model||'')}…`,failed:"The model didn't start",
+    ready:`${short(S.model||'')} on ${['this PC',...S.used].join(' + ')}`}[S.status];
+  if(S.status==='failed'&&!$('err').textContent)$('err').textContent=S.error;
+  $('send').disabled=S.status!=='ready'&&!abort;
+  if(!chat.length)$('log').replaceChildren(el('div',{className:'empty'},el('b',{textContent:S.status==='ready'?'Ask it something':S.status==='loading'?'Loading the model':'Start a model to chat'}),
+    S.status==='ready'?'Everything stays on your network.':S.status==='loading'?'The first load can take a few minutes, longer over the network.':'Pick your PCs and a model on the left.'))}
+function drawPcs(live){
+  const m=S.me;
+  $('pcs').replaceChildren(el('div',{className:'item on'},el('div',{},el('b',{textContent:m.name+' (this PC)'}),
+    el('p',{className:'dim',textContent:(m.gpu?m.gpu.name+', ':'')+m.cpu}),
+    S.helping.length?el('div',{className:'row'},el('span',{style:'flex:1',textContent:'Lending memory to '+S.helping.join(', ')}),el('button',{textContent:'Stop',ariaLabel:'Stop lending memory',onclick:()=>act('unshare',{})})):
+    el('p',{className:'dim',style:'margin-top:6px'},'To use this PC from another one, enter ',el('span',{className:'code',textContent:S.code.slice(0,3)+' '+S.code.slice(3)}),' there.'))),
+  ...S.peers.map(p=>{
+    const box=el('input',{type:'checkbox',checked:picked.has(p.id),disabled:live||!p.paired||!p.online||!p.same_build,ariaLabel:'Use '+p.name,
+      onchange:e=>{e.target.checked?picked.add(p.id):picked.delete(p.id);e.target.blur();draw(true)}});
+    const code=el('input',{type:'text',placeholder:'6-digit code',inputMode:'numeric',maxLength:7,ariaLabel:'Pairing code for '+p.name});
+    const form=p.online&&p.same_build&&!p.paired?el('form',{className:'row',onsubmit:async e=>{e.preventDefault();
+      if(await act('pair',{id:p.id,code:code.value.trim()})){picked.add(p.id);draw(true)}else code.select()}},code,el('button',{textContent:'Pair'})):null;
+    return el('div',{className:'item'+(picked.has(p.id)?' on':'')},p.paired?box:null,el('div',{},el('b',{textContent:p.name}),
+      el('p',{className:'dim',textContent:!p.online?'Offline':!p.same_build?'Runs a different BigAI version':`${p.gpu?p.gpu.name+', ':''}${p.cpu}, ${gb(lend(p))} to lend`}),form))}),
+  ...(S.peers.length?[]:[el('p',{className:'dim',textContent:'Looking for other PCs on your network…'})]))}
+function drawModels(live){
+  $('models').replaceChildren(...S.models.map(m=>{
+    const open=model===m.file||m.downloading,dl=m.ready||!open?null:el('div',{className:'row'},el('button',{textContent:m.downloading?'Pause':m.done?'Resume download':'Download',
+      onclick:()=>act(m.downloading?'cancel':'download',{file:m.file})}),el('span',{className:'dim',textContent:m.done?`${gb(m.done)} of ${gb(m.size)}`:''}));
+    const bar=open&&!m.ready&&m.done?el('div',{className:'thin'},el('i',{style:`width:${Math.min(100,m.done/m.size*100)}%`})):null;
+    const id='m-'+m.file;
+    return el('div',{className:'item'+(model===m.file?' on':'')},el('input',{type:'radio',name:'model',id,checked:model===m.file,disabled:live,onchange:()=>{model=m.file;draw(true)}}),
+      el('div',{},el('label',{htmlFor:id},el('b',{textContent:short(m.file)})),el('p',{className:'dim',textContent:open?`${gb(m.size)}. ${m.note}`:gb(m.size)+(m.ready?'':', not downloaded')}),bar,dl,
+      m.error?el('p',{className:'err',textContent:m.error}):null))}))}
+function drawMemory(live){
+  const m=S.models.find(x=>x.file===model),ps=pools(),total=ps.reduce((a,p)=>a+p[1],0),need=m.size*1.05+.6e9,scale=Math.max(total,need)*1.02;
+  for(const id of ['need','bar','key'])$(id).hidden=live;
+  $('need').replaceChildren(el('span',{textContent:gb(need)+' needed',style:`width:${need/scale*100}%`}));
+  $('bar').replaceChildren(...ps.map(p=>el('i',{style:`width:${p[1]/scale*100}%;background:${p[2]}`})));
+  $('key').replaceChildren(...ps.map(p=>el('span',{},el('i',{style:'background:'+p[2]}),`${p[0]} ${gb(p[1])}`)));
+  const local=ps.slice(0,S.me.gpu?2:1).reduce((a,p)=>a+p[1],0);
+  $('advice').textContent=live?`Running on ${['this PC',...S.used].join(' + ')}.`:need>total?`About ${gb(need-total)} short. Add a PC, close some apps or pick a smaller model. It can still run from disk, but slowly.`:
+    picked.size&&need<=local?'This fits on this PC alone, which will probably be faster than using both.':picked.size?'Fits across the selected PCs.':'Fits on this PC.';
+  $('run').textContent=live?'Stop model':'Start model';$('run').disabled=busy||(!live&&!m.ready)}
+$('run').onclick=async()=>{busy=true;$('run').disabled=true;const live=S.status==='loading'||S.status==='ready';
+  await act(live?'stop':'start',live?{}:{file:model,peers:[...picked]});busy=false;draw(true)};
+$('add').onsubmit=async e=>{e.preventDefault();if(await act('add',{ip:$('ip').value}))$('ip').value=''};
+$('clear').onclick=()=>{abort?.abort();chat=[];$('log').replaceChildren();draw()};
+function rich(node,text){node.replaceChildren(...text.split('```').map((part,i)=>{
+  if(i%2)return el('pre',{},el('code',{textContent:part.replace(/^[^\n]*\n/,'')}));
+  const s=el('span');part.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).forEach((t,j)=>s.append(j%2?el(t[0]==='`'?'code':'b',{textContent:t.replace(/^(\*\*|`)|(\*\*|`)$/g,'')}):t));return s}))}
+$('msg').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!abort)$('ask').requestSubmit()}};
+$('ask').onsubmit=async e=>{e.preventDefault();if(abort){abort.abort();return}
+  const q=$('msg').value.trim();if(!q||S.status!=='ready')return;$('msg').value='';
+  if(!chat.length)$('log').replaceChildren();
+  const mine=chat;mine.push({role:'user',content:q});
+  const why=el('details',{hidden:true},el('summary',{textContent:'Thinking'})),wt=el('span'),text=el('div',{className:'text',textContent:'…'}),foot=el('p',{className:'dim'});why.append(wt);
+  $('log').append(el('div',{className:'you',textContent:q}),el('div',{},why,text,foot));$('log').scrollTop=1e9;
+  const ctl=abort=new AbortController();$('send').textContent='Stop';let out='',thought='',done=false;
+  try{
+    const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:ctl.signal,body:JSON.stringify({messages:mine,think:$('think').checked})});
+    if(!r.ok)throw Error((await r.json()).error);
+    const rd=r.body.pipeThrough(new TextDecoderStream()).getReader();let buf='';
+    for(;;){const {value,done:end}=await rd.read();if(end)break;buf+=value;const lines=buf.split('\n');buf=lines.pop();
+      for(const l of lines){if(!l.startsWith('data: '))continue;if(l.includes('[DONE]')){done=true;continue}
+        const d=JSON.parse(l.slice(6));if(d.error)throw Error(d.error.message);
+        const c=d.choices?.[0]?.delta||{};
+        const stick=$('log').scrollHeight-$('log').scrollTop-$('log').clientHeight<60;
+        if(c.reasoning_content){thought+=c.reasoning_content;why.hidden=false;wt.textContent=thought}
+        if(c.content){out+=c.content;rich(text,out)}
+        if(d.timings)foot.textContent=`${d.timings.predicted_per_second.toFixed(1)} tokens per second`;
+        if(stick)$('log').scrollTop=1e9}}
+    if(!done)throw Error('The model stopped before finishing.')
+  }catch(err){foot.textContent=err.name==='AbortError'?'Stopped.':err.message;if(!out)text.textContent=''}
+  if(out)mine.push({role:'assistant',content:out});else mine.pop();
+  if(abort===ctl)abort=null;$('send').textContent='Send';draw()};
+poll();
+</script></body></html>
