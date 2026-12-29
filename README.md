@@ -41,6 +41,7 @@ run twice, the others once. Speed varied a lot between runs, so treat these as r
 - 64-bit (x64) Linux or Windows
 - Python 3.9 or newer, with no extra packages
 - Optional: an NVIDIA GPU on Linux, with the CUDA 13 libraries installed. Windows runs on the CPU only.
+- On Windows: Microsoft's [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). BigAI tells you if it's missing.
 
 ## Getting started
 
@@ -87,7 +88,8 @@ Only use BigAI on a network you trust.
 
 ## Status
 
-This is an early version. It has been used on two real Linux PCs. The Windows version is untested.
+This is an early version. It has been used on two real Linux PCs. The Windows version has only been tested
+in a Windows 11 virtual machine with a very small model, both alone and sharing with a Linux PC.
 
 ## License
 

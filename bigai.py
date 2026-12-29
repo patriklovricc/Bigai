@@ -9,7 +9,7 @@ model on one of them. It can use the memory of both.
 Needs only Python 3.9+. The llama.cpp engine is downloaded on first run.
 """
 import argparse, atexit, ctypes, hashlib, hmac, http.client, ipaddress, json, os, platform
-import re, secrets, shutil, signal, socket, subprocess, sys, tarfile, threading, time
+import re, secrets, shutil, signal, socket, socketserver, subprocess, sys, tarfile, threading, time
 import urllib.request, webbrowser, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,7 +54,12 @@ def memory():
 
 def cpu_name():
     try:
-        name = re.search(r"model name\s*:\s*(.+)", open("/proc/cpuinfo").read()).group(1)
+        if sys.platform == "win32":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+                name = winreg.QueryValueEx(k, "ProcessorNameString")[0]
+        else:
+            name = re.search(r"model name\s*:\s*(.+)", open("/proc/cpuinfo").read()).group(1)
     except (OSError, AttributeError):
         name = platform.processor() or "CPU"
     return re.sub(r"\((R|TM)\)|\bCPU\b|@.*", "", name).strip()
@@ -71,6 +76,17 @@ def gpu():
         return name.replace("NVIDIA", "").strip(), int(total) * 2**20, int(free) * 2**20
     except (OSError, IndexError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def check_windows():
+    """The engine needs Microsoft's C++ runtime, which a fresh Windows doesn't have."""
+    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    if not all((system / dll).exists() for dll in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")):
+        sys.exit("\nWindows is missing a Microsoft component that BigAI needs.\n\n"
+                 "  1. Download and install it: https://aka.ms/vs/17/release/vc_redist.x64.exe\n"
+                 "  2. Run BigAI again.\n")
+    # If the engine can't start, let it fail right away instead of waiting behind an error window.
+    ctypes.windll.kernel32.SetErrorMode(0x8001)
 
 
 def ensure_engine(cuda):
@@ -112,7 +128,26 @@ def spawn(folder, program, args, log, **extra):
     libs = [str(folder)] + [p for p in ("/opt/cuda/lib", "/usr/local/cuda/lib64") if os.path.isdir(p)]
     env["LD_LIBRARY_PATH"] = os.pathsep.join(libs + [env.get("LD_LIBRARY_PATH", "")]).rstrip(os.pathsep)
     exe = folder / (program + (".exe" if sys.platform == "win32" else ""))
-    return subprocess.Popen([str(exe), *map(str, args)], env=env, stdout=log, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen([str(exe), *map(str, args)], env=env, stdout=log, stderr=subprocess.STDOUT)
+    if sys.platform == "win32":
+        tie_to_us(proc)
+    return proc
+
+
+JOB = None
+
+
+def tie_to_us(proc):
+    """Windows keeps started programs running when the window closes. A job object ends them with us."""
+    global JOB
+    k = ctypes.windll.kernel32
+    if JOB is None:
+        k.CreateJobObjectW.restype = ctypes.c_void_p
+        JOB = ctypes.c_void_p(k.CreateJobObjectW(None, None))
+        limits = ctypes.create_string_buffer(144)  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on x64
+        limits[16:20] = (0x2000).to_bytes(4, "little")  # LimitFlags = KILL_ON_JOB_CLOSE
+        k.SetInformationJobObject(JOB, 9, limits, len(limits))
+    k.AssignProcessToJobObject(JOB, ctypes.c_void_p(int(proc._handle)))
 
 
 def bytes_read(proc):
@@ -136,6 +171,13 @@ def end(proc):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+
+
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # The standard version also looks up this PC's network name, which can take many seconds.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -266,7 +308,7 @@ class Network:
         pid, link = self.relation(ip, headers)
         m, run = self.monitor.now, self.run_info()
         out = {"app": "bigai", "proto": PROTO, "id": self.id, "name": self.name, "build": BUILD, "link": link,
-               "cpu": m["cpu"], "ram_total": m["ram_total"], "gpu": m["gpu"],
+               "cpu": m["cpu"], "ram_total": m["ram_total"], "gpu": m["gpu"], "windows": sys.platform == "win32",
                "busy": run["status"] in ("loading", "ready") or bool(self.in_use)}
         if link == "linked":
             out.update(ram_free=m["ram_free"], cpu_load=m["cpu_load"], run=run)
@@ -300,15 +342,15 @@ class Network:
                 self.declined[pid] = time.time()
 
     # --- asking other PCs
-    def call(self, ip, pid, method="GET", path="/info", body=None):
+    def call(self, ip, pid, method="GET", path="/info", body=None, timeout=3):
         entry = self.links.get(pid) or self.waiting.get(pid)
-        c = http.client.HTTPConnection(ip, CONTROL_PORT, timeout=3)
+        c = http.client.HTTPConnection(ip, CONTROL_PORT, timeout=timeout)
         try:
             c.connect()
             headers = {"X-BigAI-Id": self.id}
             if entry:
                 headers["X-BigAI-Proof"] = self.sign(entry["key"], c.sock.getsockname()[0], pid)
-            c.request(method, path, body and json.dumps(body), headers)
+            c.request(method, path, None if body is None else json.dumps(body), headers)
             r = c.getresponse()
             d = json.loads(r.read(100_000))
             if not isinstance(d, dict):
@@ -345,6 +387,7 @@ class Network:
                 "id": pid, "ip": ip, "seen": time.time(), "name": str(d["name"])[:40], "cpu": str(d["cpu"])[:60],
                 "ram_total": int(d["ram_total"]), "ram_free": int(d.get("ram_free") or 0),
                 "cpu_load": int(d.get("cpu_load") or 0), "busy": bool(d.get("busy")),
+                "windows": bool(d.get("windows")),
                 "gpu": g and {"name": str(g["name"])[:60], "total": int(g["total"]), "free": int(g["free"])},
                 "run": run if isinstance(run, dict) and link == "linked" else None,
                 "up_to_date": d.get("proto") == PROTO and d["build"] == BUILD}
@@ -383,6 +426,15 @@ class Network:
             raise ValueError(f"No answer from {ip}. Is BigAI open there?")
         self.heard[pid] = (ip, time.time() + 600)  # keep trying it for a while, even without broadcasts
         self.connect(pid)
+
+    def prepare(self, p):
+        """Have a helper start its engine now. The first start can take longer than ours would wait."""
+        try:
+            status, d = self.call(p["ip"], p["id"], "POST", "/prepare", {}, timeout=45)
+        except (OSError, ValueError, http.client.HTTPException):
+            raise ValueError(f"{p['name']} stopped answering.")
+        if status not in (200, 404):  # 404: an older version, which starts it when we connect
+            raise ValueError(f"{p['name']} couldn't start its engine. Look in lending.log there.")
 
     def forget(self, pid):
         with self.lock:
@@ -437,15 +489,27 @@ class Network:
             else:
                 client.close()
 
-    def bridge(self, client):
-        self.start_engine()
-        for _ in range(40):  # the engine needs a moment after it starts
+    def reach_engine(self, wait=30):
+        """Start the engine if needed and connect to it, or None if it doesn't come up."""
+        self.idle_since = time.time()
+        try:
+            self.start_engine()
+        except OSError:
+            return None
+        until = time.time() + wait
+        while time.time() < until:
             try:
-                upstream = socket.create_connection(("127.0.0.1", RPC_PORT), 5)
-                break
+                return socket.create_connection(("127.0.0.1", RPC_PORT), 5)
             except OSError:
-                time.sleep(0.25)
-        else:
+                proc = self.proc
+                if not proc or proc.poll() is not None:
+                    return None
+                time.sleep(0.2)
+        return None
+
+    def bridge(self, client):
+        upstream = self.reach_engine()
+        if not upstream:
             self.in_use.pop(client, None)
             return client.close()
         upstream.settimeout(None)
@@ -542,6 +606,13 @@ class Network:
                         if link != "linked":
                             return self.reply({"error": "Not connected"}, 403)
                         net.forget(pid)
+                    elif self.path == "/prepare":
+                        if net.relation(ip, self.headers)[1] != "linked":
+                            return self.reply({"error": "Not connected"}, 403)
+                        engine = net.reach_engine()
+                        if not engine:
+                            return self.reply({"error": "The engine didn't start"}, 500)
+                        engine.close()
                     elif self.path == "/pair":  # BigAI before connect requests existed
                         return self.reply({"error": "Update BigAI on your PC, then press Connect."}, 403)
                     else:
@@ -550,7 +621,7 @@ class Network:
                 except ValueError as e:
                     self.reply({"error": str(e)}, 400)
 
-        control = ThreadingHTTPServer(("0.0.0.0", CONTROL_PORT), Control)
+        control = Server(("0.0.0.0", CONTROL_PORT), Control)
         gate = socket.create_server(("0.0.0.0", GATE_PORT))
         atexit.register(self.stop_engine)
         for job, args in ((control.serve_forever, ()), (self.gate, (gate,)), (self.announce, ()),
@@ -581,6 +652,8 @@ def private_ip(text):
 
 class BigAI:
     def __init__(self):
+        if sys.platform == "win32":
+            check_windows()
         self.gpu = gpu()
         self.folder = ensure_engine(bool(self.gpu))
         self.lock = threading.RLock()
@@ -670,6 +743,8 @@ class BigAI:
                 if p["busy"]:
                     raise ValueError(f"{p['name']} is already busy with a model. Stop that one first.")
                 peers.append(p)
+            for p in peers:
+                self.net.prepare(p)
             args = ["-m", MODELS / name, "--host", "127.0.0.1", "--port", LLAMA_PORT, "-c", 8192, "-np", 1,
                     "--fit", "on", "--jinja", "--no-webui", "-lv", 4]
             here = self.monitor.now
@@ -681,12 +756,12 @@ class BigAI:
                 # Fill this PC first. What goes to a helper has to travel, and usually runs slower there.
                 wanted = need - graphics - max(0, here["ram_free"] - 3 * GB)
                 share = min(1, max(0.1, wanted / max(1, sum(room))))
-            # Memory (MiB) to leave free per device: helpers (GPU, then RAM), then our GPU. A helper's
-            # engine reports all its RAM as free, so the margin is everything it shouldn't use.
+            # Memory (MiB) to leave free per device: helpers (GPU, then RAM), then our GPU. The engine
+            # on Linux reports all RAM as free, on Windows only what really is.
             spare = []
             for p, r in zip(peers, room):
                 spare += [768] if p["gpu"] else []
-                spare.append(int((p["ram_total"] - r * share) / 2**20))
+                spare.append(int(((p["ram_free"] if p["windows"] else p["ram_total"]) - r * share) / 2**20))
             spare += [768] if self.gpu else []
             # Direct reading goes through the file once instead of twice, but then this PC's part has to
             # stay in RAM. If that would be tight, the default lets the system drop and re-read it.
@@ -733,7 +808,7 @@ class BigAI:
         return alloc
 
     def watch(self, proc):
-        lost, size = None, (MODELS / self.model).stat().st_size
+        lost, unreachable, size = None, False, (MODELS / self.model).stat().st_size
         while proc.poll() is None:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{LLAMA_PORT}/health", timeout=2) as r:
@@ -750,6 +825,10 @@ class BigAI:
                         self.alloc = alloc
                         if ok:
                             self.status = "ready"
+            if self.status == "loading" and self.used and self.proc is proc and re.search(
+                    r"RPC handshake failed|[Ff]ailed to connect to", (ROOT / "engine.log").read_text(errors="replace")):
+                unreachable = True
+                end(proc)
             for p in list(self.used):
                 gone = time.time() - self.net.peers.get(p["id"], p)["seen"] > 45
                 if (gone or p["id"] not in self.net.links) and self.proc is proc:
@@ -765,7 +844,9 @@ class BigAI:
                 if self.status == "ready" and self.used:
                     lost = lost or self.used[0]["name"]
                 self.proc, self.status, self.alloc = None, "failed", {}
-                if lost:
+                if unreachable:
+                    self.error = f"Couldn't use {self.used[0]['name']}. Check that BigAI is open there and try again."
+                elif lost:
                     self.error = f"The model stopped because {lost} disconnected or stopped answering."
                 elif re.search(r"out of memory|(unable|failed) to allocate", "\n".join(bad), re.I):
                     self.error = ("Not enough free memory on the PCs you picked. Close some apps there, "
@@ -861,7 +942,7 @@ class BigAI:
         MODELS.mkdir(exist_ok=True)
         atexit.register(self.stop)
         self.net.serve()
-        server = ThreadingHTTPServer(("127.0.0.1", UI_PORT), App)
+        server = Server(("127.0.0.1", UI_PORT), App)
         url = f"http://localhost:{UI_PORT}"
         print(f"BigAI is running at {url}  (Ctrl+C to quit)", flush=True)
         if open_browser:
