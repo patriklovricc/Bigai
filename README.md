@@ -4,6 +4,8 @@ Run one language model across the PCs on your home network. When a model is too 
 BigAI borrows memory from another. It has a simple chat page and uses
 [llama.cpp](https://github.com/ggml-org/llama.cpp) to run the models.
 
+<p align="center"><img src="docs/demo.gif" width="560" alt="Connecting a laptop, picking a 22.4 GB model and running it across both PCs. Summarising a long text takes 110 seconds on the PC alone and 35 with the laptop."></p>
+
 ![The monitor, with a small test model split across two PCs](docs/screenshot.png)
 
 ## What to expect
