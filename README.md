@@ -8,12 +8,33 @@ BigAI borrows memory from another. It has a simple chat page and uses
 
 ## What to expect
 
-Adding a PC lets you run **bigger** models, not faster ones. The PCs take turns on every token, so a
-model that fits on one PC is usually fastest there. The app shows how much memory a model needs and
-tells you when a second PC isn't worth it.
+A second PC helps with models that are **too big** for one PC. It isn't a way to speed up a model that
+already fits, because the PCs take turns on every token. The app shows how much memory a model needs and
+only suggests another PC when it's useful.
 
-One example: Qwen3.6-35B-A3B (13.7 GB quant) ran at about 10-15 tokens per second on a single PC with
-an RTX 3050 6GB, an i3-10100F and 16 GB of RAM. That is from two short replies, not a full benchmark.
+## Benchmarks
+
+Qwen3.6-35B-A3B in two sizes, run through the app on two real PCs:
+
+- **Main PC:** RTX 3050 6GB, Core i3-10100F, 16 GB RAM, SATA SSD
+- **Helper:** laptop with a Core i5-7300U (no GPU used), 16 GB RAM, on the same home network
+
+| Model | PCs | Load time | Reply speed, average (range) | Summarise a 630-token text |
+|---|---|---|---|---|
+| 13.7 GB (IQ3_S) | Main PC only | 47 s, 47 s | 10.8 tok/s (7.0-22.7) | 16 s, 10 s |
+| 13.7 GB (IQ3_S) | Both | 77 s | 8.8 tok/s (8.4-9.0) | 15 s |
+| 22.4 GB (Q4_K_XL) | Main PC only | 69 s | 3.9 tok/s (3.0-5.4) | 110 s |
+| 22.4 GB (Q4_K_XL) | Both | 95 s, 98 s | 5.5 tok/s (4.2-7.9) | 34 s, 36 s |
+
+- **The big model gains from the second PC.** It does run on one PC, but parts of it are read from the SSD
+  over and over. With both, replies were about 40% faster and the long text took a third of the time.
+- **The small model doesn't need it.** Alone, it started slowly and sped up as more of it reached memory.
+- **The first load with a new helper takes longer**, because its part has to cross the network. That took
+  about 6.5 minutes here with an earlier version. After that, the helper keeps a copy.
+
+How it was measured: December 2026, llama.cpp b13368, 8192-token context, thinking off, the helper's copy
+already in place. Each run answered three questions with replies of 44-126 tokens. Setups with two times were
+run twice, the others once. Speed varied a lot between runs, so treat these as rough figures.
 
 ## Requirements
 
@@ -66,8 +87,7 @@ Only use BigAI on a network you trust.
 
 ## Status
 
-This is an early version. An earlier build ran a 22.4 GB model across two real Linux PCs. The current
-connection and monitor features have only been tested on a simulated network. The Windows version is untested.
+This is an early version. It has been used on two real Linux PCs. The Windows version is untested.
 
 ## License
 
